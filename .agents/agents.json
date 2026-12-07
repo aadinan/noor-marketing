@@ -1,14 +1,20 @@
 {
   "entries": [
     {
-      "path": "C:/Users/moosa/ProjectDev/agents and skills/agents",
+      "path": "agents",
       "include_only": [
-        "react-reviewer",
-        "flutter-reviewer",
-        "database-reviewer",
-        "security-reviewer",
-        "e2e-runner",
-        "github-publisher"
+        "architect",
+        "database-engineer",
+        "flutter-engineer",
+        "github-publisher",
+        "qa-engineer",
+        "security-engineer"
+      ]
+    },
+    {
+      "path": ".antigravity/agents",
+      "exclude": [
+        ".*"
       ]
     }
   ]

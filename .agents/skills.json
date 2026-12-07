@@ -11,23 +11,14 @@
         "schema-doc-sync",
         "flutter-mobile",
         "react-patterns",
-        "react-testing"
-      ]
-    },
-    {
-      "path": "C:/Users/moosa/ProjectDev/agents and skills/.agents/skills",
-      "include_only": [
-        "backend-patterns",
-        "api-design",
+        "react-testing",
         "coding-standards",
         "security-review",
         "tdd-workflow",
         "e2e-testing",
         "verification-loop",
         "safe-github-sync",
-        "continuous-learning",
-        "subagent-dispatcher",
-        "accidental-data-loss-prevention"
+        "continuous-learning"
       ]
     }
   ]
