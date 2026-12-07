@@ -1,0 +1,34 @@
+{
+  "entries": [
+    {
+      "path": "skills",
+      "include_only": [
+        "atomic-transaction-auditor",
+        "mongo-aggregation-optimizer",
+        "offline-sync-verifier",
+        "order-fsm-guard",
+        "rbac-security-auditor",
+        "schema-doc-sync",
+        "flutter-mobile",
+        "react-patterns",
+        "react-testing"
+      ]
+    },
+    {
+      "path": "C:/Users/moosa/ProjectDev/agents and skills/.agents/skills",
+      "include_only": [
+        "backend-patterns",
+        "api-design",
+        "coding-standards",
+        "security-review",
+        "tdd-workflow",
+        "e2e-testing",
+        "verification-loop",
+        "safe-github-sync",
+        "continuous-learning",
+        "subagent-dispatcher",
+        "accidental-data-loss-prevention"
+      ]
+    }
+  ]
+}
