@@ -1,86 +1,104 @@
 # Noor Marketing ERP System
 
-Welcome to the Noor Marketing ERP System. This monorepo-style project contains three main applications that work together: a Node.js backend, a React frontend web application, and a Flutter mobile application.
-
-## 📚 Technical Documentation
-
-For in-depth architectural and API details, refer to the `docs/` folder:
-- [Project & File Structure](./docs/file-structure.md)
-- [Technical Deep-Dive & Architecture](./docs/technical-spec.md)
-- [API Specification](./docs/api-docs.md)
-- [Database Schema](./docs/database-schema.md)
-
-## 🛠️ Prerequisites
-
-Before starting, ensure you have the following installed on your machine:
-- Node.js (v18+)
-- npm (Node Package Manager)
-- Flutter SDK (v3.8+)
-- MongoDB (Local or Atlas Cluster)
+A full-stack B2B electrical goods distribution ERP ecosystem comprising a **Node.js / Express 5 REST API**, a **React 19 + Vite** web dashboard, and a **Flutter** cross-platform mobile application (`inventory_mobile`) with offline-first SQLite synchronization.
 
 ---
 
-## 🚀 Developer Onboarding Guide
+## Documentation Index
 
-Follow these steps to get the full stack running on your local machine.
+| Document | Scope |
+|---|---|
+| [`docs/SYSTEM_ARCHITECTURE.md`](./docs/SYSTEM_ARCHITECTURE.md) | System architecture, RBAC matrix, background engines, and security design |
+| [`docs/API_DOCUMENTATION.md`](./docs/API_DOCUMENTATION.md) | Complete REST API reference across all 21 route groups |
+| [`docs/database-schema.md`](./docs/database-schema.md) | All 18 MongoDB / Mongoose collection schemas and relationships |
+| [`docs/FRONTEND_GUIDE.md`](./docs/FRONTEND_GUIDE.md) | React web dashboard pages, components, routing, and offline sync |
+| [`docs/MOBILE_APP_GUIDE.md`](./docs/MOBILE_APP_GUIDE.md) | Flutter mobile app screens, SQLite offline queue, and APK build guide |
+| [`docs/TESTING_AND_SECURITY_REPORT.md`](./docs/TESTING_AND_SECURITY_REPORT.md) | Verification results, OWASP Top 10 audit, and resolved bug register |
+| [`docs/file-structure.md`](./docs/file-structure.md) | Monorepo directory layout across `backend/`, `frontend/`, `inventory_mobile/` |
+| [`backend/README.md`](./backend/README.md) | Backend service setup and configuration |
 
-### 1. Backend Setup (Node.js/Express)
-The backend is the core API serving data to both the frontend and mobile apps.
+---
 
-**Terminal 1:**
-```bash
-# Navigate to the backend directory
+## Tech Stack
+
+| Layer | Technology | Version (from manifests) |
+|---|---|---|
+| **Backend API** | Node.js + Express | Express `^5.2.1` |
+| **Database** | MongoDB + Mongoose | Mongoose `^9.1.0` |
+| **Web Frontend** | React + Vite + Tailwind CSS | React `^19.2.0`, Vite `^7.2.4`, Tailwind `^3.4.17` |
+| **Mobile App** | Flutter + SQLite (`sqflite`) | Dart SDK `^3.8.1`, `sqflite ^2.3.0` |
+| **Auth & Security** | JWT (`jsonwebtoken`), `bcryptjs`, custom Express 5 sanitizer | 30-day JWT expiry |
+
+---
+
+## Prerequisites
+
+- **Node.js** v18+ and npm
+- **MongoDB** (Local instance or MongoDB Atlas cluster)
+- **Flutter SDK** v3.8.1+ (for mobile development)
+
+---
+
+## Quick Start
+
+### 1. Backend (`/backend`)
+
+```powershell
 cd backend
-
-# Install dependencies
 npm install
-
-# Create the environment variables file
-# Create a `.env` file in the backend folder and add:
-# PORT=5000
-# MONGO_URI=mongodb://localhost:27017/noormarketing (or your Atlas URI)
-# JWT_SECRET=your_super_secret_jwt_key
-
-# Start the development server
-npm run dev
-# Expected output: 🚀 Server running on port 5000
 ```
 
-### 2. Frontend Setup (React/Vite)
-The frontend is the web dashboard for administration and management.
+Create `backend/.env`:
+```env
+PORT=5000
+MONGO_URI=mongodb://localhost:27017/noormarketing
+JWT_SECRET=your_super_secret_jwt_key
+```
 
-**Terminal 2:**
-```bash
-# Navigate to the frontend directory
+Seed the database (populates all 18 collections with realistic test data):
+```powershell
+node seed.js
+```
+
+Start the API server:
+```powershell
+node server.js
+# or with auto-reload:
+npx nodemon server.js
+```
+Expected output: `🚀 Server running on port 5000`
+
+### 2. Web Dashboard (`/frontend`)
+
+```powershell
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start the development server
 npm run dev
-# Expected output: Vite server running on http://localhost:5173
 ```
+Runs at `http://localhost:5173`. Production build: `npm run build`.
 
-### 3. Mobile App Setup (Flutter)
-The mobile app is for field salesmen and warehouse staff.
+### 3. Mobile App (`/inventory_mobile`)
 
-**Terminal 3:**
-```bash
-# Navigate to the mobile app directory
+```powershell
 cd inventory_mobile
-
-# Get Flutter dependencies
 flutter pub get
-
-# Run on an attached device or emulator
+flutter analyze
 flutter run
 ```
 
+> **Note on API URL:** The Flutter app targets `http://10.0.2.2:5000/api` (Android Emulator host alias). For a physical device on the same LAN, update `baseUrl` in `lib/services/auth_service.dart` and `lib/services/api_service.dart` to your host machine's LAN IP.
+
 ---
 
-## System Architecture Overview
+## Seeded Test Accounts
 
-- **Backend (`/backend`)**: A Node.js and Express RESTful API powering business logic and data persistence (MongoDB).
-- **Frontend (`/frontend`)**: A modern React web dashboard built with Vite for administration and management.
-- **Mobile (`/inventory_mobile`)**: A Flutter cross-platform mobile application interface for field operations and inventory management.
+All seeded accounts share the password **`pass123`**:
+
+| Role | Username | Primary Interface |
+|---|---|---|
+| Boss | `Boss Ish` | Web (`/boss`) & Mobile |
+| Admin | `Admin Tech` | Web (`/admin`) |
+| Manager | `Manager Khan` | Web (`/manager`) |
+| Salesman A | `sale` | Web (`/sales`) & Mobile |
+| Salesman B | `Salesman B` | Web (`/sales`) & Mobile |
+| Warehouse | `wh` | Web (`/warehouse`) & Mobile |

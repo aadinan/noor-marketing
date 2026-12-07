@@ -1,441 +1,274 @@
 # Noor Marketing ERP — API Documentation
 
-> **Base URL (Development):** `http://localhost:5000/api`  
-> **Base URL (Mobile/Emulator):** `http://10.0.2.2:5000/api`  
-> **Authentication:** All endpoints (except `/auth/login`) require `Authorization: Bearer <JWT_TOKEN>` header.
+> **Base URL (Web / Local):** `http://localhost:5000/api`  
+> **Base URL (Android Emulator):** `http://10.0.2.2:5000/api`  
+> **Auth Header:** `Authorization: Bearer <JWT_TOKEN>`  
+> **Note:** This document reflects the exact routes mounted in `backend/server.js` and `backend/routes/*.js`.
 
 ---
 
-## Authentication
+## Error Format
 
-### POST `/auth/login`
-Login and receive a JWT token.
-
-**Access:** Public
-
-**Request Body:**
-```json
-{ "username": "sale", "password": "pass123" }
-```
-
-**Response 200:**
+All errors are formatted by `backend/middleware/errorHandler.js`:
 ```json
 {
-  "_id": "...",
-  "username": "sale",
-  "role": "Salesman",
-  "token": "eyJhbGciOiJIUzI1NiIsInR5..."
+  "success": false,
+  "message": "Human-readable error description"
 }
 ```
 
-**Response 401:** `{ "message": "Invalid credentials" }`
-
----
-
-## Products
-
-### GET `/products`
-Get all products with optional search and pagination.
-
-**Access:** All authenticated roles  
-**Query Params:** `?keyword=wipro&page=1&limit=50`
-
-**Response 200:**
-```json
-{
-  "success": true,
-  "count": 5,
-  "total": 5,
-  "page": 1,
-  "pages": 1,
-  "products": [ { "sku": "WP-LED-9W", "name": "...", "basePrice": 68, "mrp": 149, ... } ]
-}
-```
-
-### POST `/products`
-Create a new product.
-
-**Access:** Warehouse, Manager, Boss, Admin
-
-**Request Body:** Full product schema (see database-schema.md)
-
-### POST `/products/quick-add`
-Create a minimal product with just name, SKU, brand, price, category.
-
-**Access:** Warehouse, Manager, Boss, Admin
-
-### PUT `/products/:id`
-Update a product's details.
-
-**Access:** Admin, Warehouse, Manager
-
-### PATCH `/products/:id/stock`
-Update stock count and log an inventory transaction.
-
-**Access:** Admin, Warehouse, Manager
-
-**Request Body:**
-```json
-{ "quantity": 100, "type": "INWARD", "reason": "New stock from supplier", "newLocation": { "zone": "Zone 2" } }
-```
-
-### GET `/products/reorder-report`
-Get list of products at or below their reorder point.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Retailers
-
-### GET `/retailers`
-Get all retailers (Boss/Admin/Manager see all; Salesman sees only their assigned shops).
-
-**Access:** All authenticated roles
-
-**Query Params:** `?search=mangalore&page=1`
-
-### POST `/retailers`
-Register a new retailer/shop.
-
-**Access:** Salesman, Manager, Boss, Admin
-
-**Required Fields:** `shopName`, `ownerName`, `phoneNumber`, `gstNumber`, `address.city`, `assignedSalesman`
-
-### PUT `/retailers/:id`
-Update retailer details.
-
-**Access:** Manager, Boss, Admin
-
-### POST `/retailers/:id/freeze`
-Freeze a retailer's credit (block all new orders).
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Orders
-
-### GET `/orders`
-Get orders (Boss/Manager/Admin see all; Salesman sees own; Warehouse sees processing/packed).
-
-**Access:** All authenticated roles
-
-### POST `/orders`
-Create a new order. Automatically applies credit check:
-- If `outstandingBalance + orderTotal > creditLimit` → `status: "Pending"` (manager approval queue)
-- Else → `status: "Processing"` (stock deducted immediately)
-
-**Access:** Salesman, Manager, Boss, Admin
-
-**Request Body:**
-```json
-{
-  "retailerId": "...",
-  "items": [{ "productId": "...", "quantity": 100 }],
-  "discountApplied": 0,
-  "deliveryInfo": { "isSiteDelivery": false }
-}
-```
-
-### PUT `/orders/:id/status`
-Update order status (Pending → Processing → Packed → Dispatched → Delivered → Cancelled).
-
-**Access:** Manager, Admin, Warehouse (role-specific transitions)
-
-### GET `/orders/:id`
-Get a single order with full population.
-
-**Access:** All authenticated roles (ownership enforced for Salesman)
-
----
-
-## Collections (Payment Collection)
-
-### GET `/collections`
-Get all collections (Boss/Admin/Manager see all; Salesman sees own).
-
-**Access:** All authenticated roles
-
-### POST `/collections`
-Record a payment collection from a retailer.
-
-**Access:** Salesman, Manager, Boss, Admin
-
-**Request Body:**
-```json
-{
-  "retailerId": "...",
-  "amountCollected": 5000,
-  "paymentMode": "Cash",
-  "referenceNumber": "",
-  "discountAsked": 0,
-  "note": "Festival advance"
-}
-```
-
-**Business Logic:**
-- `discountAsked <= 50` → Auto-approved, retailer balance updated immediately
-- `discountAsked > 50` → `discountStatus: "Pending_Approval"` → Manager notification created
-
-### PUT `/collections/:id/approve-discount`
-Manager approves a pending spot discount.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Quotations
-
-### GET `/quotations`
-Get all quotations.
-
-**Access:** All authenticated roles
-
-### POST `/quotations`
-Create a quotation for a customer.
-
-**Access:** Salesman, Manager, Boss
-
-**Business Logic:**
-- If `quotedPrice < basePrice * 0.9` → `marginStatus: "Low_Margin"`, `status: "PENDING_APPROVAL"`
-- Else → `marginStatus: "Healthy"`, `status: "SENT"`
-
-### PUT `/quotations/:id/approve`
-Manager approves a low-margin quotation.
-
-**Access:** Manager, Boss, Admin
-
-### PUT `/quotations/:id/convert-to-order`
-Convert an approved quotation into a live order.
-
-**Access:** Salesman, Manager, Boss
-
----
-
-## Estimates
-
-### GET `/estimates`
-Get all estimates.
-
-**Access:** All authenticated roles
-
-### POST `/estimates`
-Create a bulk estimate.
-
-**Access:** Salesman, Manager, Boss
-
-### PUT `/estimates/:id/approve`
-Approve an estimate.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Project Orders
-
-### GET `/project-orders`
-Get all project orders.
-
-**Access:** All authenticated roles
-
-### POST `/project-orders`
-Create a project order (large construction/contractor order).
-
-**Access:** Salesman, Manager, Boss
-
-**Fields:** `projectName`, `clientName`, `clientType`, `siteAddress`, `estimatedValue`, `items[]`, `milestones[]`, `requiresSiteDelivery`
-
-### PUT `/project-orders/:id`
-Update project order status or add milestones.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Credit Requests
-
-### POST `/credit/request`
-Salesman requests a credit limit increase for a retailer.
-
-**Access:** Salesman, Manager, Boss
-
-### GET `/credit/pending`
-Get all pending credit limit increase requests.
-
-**Access:** Manager, Boss, Admin
-
-### PUT `/credit/:id/approve`
-Approve a credit request and update the retailer's limit.
-
-**Access:** Manager, Boss, Admin
-
-### PUT `/credit/:id/reject`
-Reject a credit request.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Manager Routes
-
-### GET `/manager/performance`
-Get salesman performance metrics.
-
-**Access:** Manager, Admin
-
-### PUT `/manager/order-status/:id`
-Update order processing status.
-
-**Access:** Manager, Admin, Warehouse
-
-### PUT `/manager/reassign-retailer/:id`
-Reassign a retailer to a different salesman.
-
-**Access:** Manager, Admin
-
-### GET `/manager/debt-report`
-Get outstanding debt aging report across all retailers.
-
-**Access:** Manager, Admin
-
----
-
-## Dashboard
-
-### GET `/dashboard/boss`
-Boss dashboard — daily revenue, collections, brand stats, 7-day trend graph, aging ledger.
-
-**Access:** Boss, Admin
-
-### GET `/dashboard/manager`
-Manager dashboard — pending quotations, credit requests, orders needing approval, spot discounts.
-
-**Access:** Manager, Admin, Boss
-
-### GET `/dashboard/warehouse`
-Warehouse dashboard — pending orders queue sorted by creation time.
-
-**Access:** Warehouse, Admin, Boss
-
-### GET `/dashboard/salesman`
-Salesman personal dashboard — today's orders and collections.
-
-**Access:** Salesman only
-
----
-
-## Suppliers
-
-### GET `/suppliers`
-Get all suppliers.
-
-**Access:** Manager, Boss, Admin, Warehouse
-
-### POST `/suppliers`
-Create a new supplier.
-
-**Access:** Manager, Boss, Admin
-
-### PUT `/suppliers/:id`
-Update supplier details.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Purchase Orders
-
-### GET `/purchase-orders`
-Get all purchase orders.
-
-**Access:** Manager, Boss, Admin, Warehouse
-
-### POST `/purchase-orders`
-Create a purchase order to a supplier.
-
-**Access:** Warehouse, Manager, Boss, Admin
-
-### PUT `/purchase-orders/:id/receive`
-Mark a purchase order as received and update stock.
-
-**Access:** Warehouse, Manager, Boss, Admin
-
----
-
-## Deliveries
-
-### GET `/deliveries`
-Get delivery queue.
-
-**Access:** All authenticated roles (scoped by role)
-
-### POST `/deliveries`
-Create a delivery record from an order.
-
-**Access:** Warehouse, Salesman
-
-### PUT `/deliveries/:id/complete`
-Mark delivery as complete with proof.
-
-**Access:** Salesman, Warehouse
-
----
-
-## Notifications
-
-### GET `/notifications`
-Get notifications for the current user (scoped by `recipientId` and `recipientRole`).
-
-**Access:** All authenticated roles
-
-### PUT `/notifications/:id/read`
-Mark a notification as read.
-
-**Access:** All authenticated roles
-
----
-
-## Incentives
-
-### GET `/incentives`
-Get incentive records (Boss/Admin see all; Salesman sees own).
-
-**Access:** All authenticated roles
-
-### POST `/incentives`
-Create an incentive entry for a salesman.
-
-**Access:** Manager, Boss, Admin
-
-### PUT `/incentives/:id/pay`
-Mark an incentive as paid.
-
-**Access:** Manager, Boss, Admin
-
----
-
-## Analytics
-
-### GET `/analytics/overview`
-Platform-wide analytics overview.
-
-**Access:** Boss, Admin
-
----
-
-## Error Responses
-
-All errors follow this format:
-```json
-{ "success": false, "message": "Human-readable error description" }
-```
-
-| Status | Meaning |
+| HTTP Status | Cause |
 |---|---|
-| 400 | Bad Request / Validation Error |
-| 401 | Unauthorized (no token or expired) |
-| 403 | Forbidden (insufficient role) |
-| 404 | Resource not found |
-| 409 | Conflict (duplicate SKU, etc.) |
-| 500 | Internal Server Error |
+| `400` | Bad request / missing required parameters |
+| `401` | Missing, invalid, or expired JWT token |
+| `403` | Authenticated user's role is not in `authorize(...)` |
+| `404` | Resource not found / Mongoose `CastError` |
+| `409` | Mongoose duplicate key (`11000`) |
+| `422` | Mongoose `ValidationError` |
+| `500` | Unhandled server error |
+
+---
+
+## 1. Authentication (`/api/auth`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/auth/login` | Public | Authenticate with `{ username, password }`; returns flat `{ _id, username, role, token }` |
+| `POST` | `/api/auth/register` | `Admin` | Create a new user account |
+| `POST` | `/api/auth/register-admin` | Public | Bootstrap an Admin user |
+| `GET` | `/api/auth/profile` | Authenticated | Get currently logged-in user's profile (`req.user`) |
+
+---
+
+## 2. Users & Audit Logs (`/api/users`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/users` | `Admin`, `Boss` | List all system users |
+| `POST` | `/api/users` | `Admin`, `Boss` | Create a user |
+| `PUT` | `/api/users/:id` | `Admin`, `Boss` | Update user details/role |
+| `DELETE` | `/api/users/:id` | `Admin`, `Boss` | Delete a user |
+| `GET` | `/api/users/audit-logs` | `Admin`, `Boss` | Retrieve `AuditLog` entries |
+
+---
+
+## 3. Products (`/api/products`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/products` | Authenticated | List/search products (supports query filters & pagination) |
+| `GET` | `/api/products/reorder-report` | `Manager`, `Boss`, `Admin` | Products at or below reorder threshold |
+| `POST` | `/api/products` | `Warehouse`, `Manager`, `Boss`, `Admin` | Create full product record |
+| `POST` | `/api/products/quick-add` | `Warehouse`, `Manager`, `Boss`, `Admin` | Quick-add minimal product |
+| `PUT` | `/api/products/:id` | `Admin`, `Warehouse`, `Manager` | Update product details |
+| `PATCH` | `/api/products/:id/stock` | `Admin`, `Warehouse`, `Manager` | Adjust stock & log `InventoryTransaction` |
+
+---
+
+## 4. Inventory (`/api/inventory`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/inventory/history/:productId` | Authenticated | Stock transaction ledger for a product |
+| `GET` | `/api/inventory/alerts` | Authenticated | Low-stock / restock alerts |
+| `POST` | `/api/inventory/run-analysis` | `Admin`, `Boss`, `Manager`, `Warehouse` | Run ABC velocity & dynamic ROP analysis (`inventoryEngine.js`) |
+| `POST` | `/api/inventory/exceptions` | `Warehouse`, `Manager`, `Admin`, `Boss` | Report physical vs. system stock discrepancy (`StockException`) |
+
+---
+
+## 5. Retailers (`/api/retailers`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/retailers` | Authenticated | List retailers (scoped for Salesman) |
+| `GET` | `/api/retailers/dormant` | Authenticated | List dormant/inactive retailers |
+| `GET` | `/api/retailers/:id` | Authenticated | Get single retailer profile |
+| `POST` | `/api/retailers` | Authenticated | Register a new retailer/shop |
+| `POST` | `/api/retailers/quick-add` | Authenticated | Minimal quick-add for a retailer |
+| `PUT` | `/api/retailers/:id` | Authenticated | Update retailer details |
+| `DELETE` | `/api/retailers/:id` | Authenticated | Delete a retailer |
+| `PUT` | `/api/retailers/:id/freeze` | Authenticated | Freeze or unfreeze retailer credit |
+
+---
+
+## 6. Orders (`/api/orders`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/orders` | Authenticated | List orders (scoped by role) |
+| `GET` | `/api/orders/:id` | Authenticated | Get single order details |
+| `POST` | `/api/orders` | Authenticated | Create order; auto-holds as `Pending` if over credit limit |
+| `PUT` | `/api/orders/:id/approve-credit` | `Manager`, `Boss` | Override credit hold and approve order |
+| `PATCH` | `/api/orders/:id/status` | Authenticated | Update order status (`Processing`, `Packed`, `Dispatched`, `Delivered`) |
+| `POST` | `/api/orders/:id/cancel` | `Manager`, `Boss`, `Admin` | Cancel order |
+
+---
+
+## 7. Collections (`/api/collections`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/collections` | Authenticated | List collections (Boss/Admin/Manager see all; Salesman sees own) |
+| `GET` | `/api/collections/today` | Authenticated | Get today's collections |
+| `GET` | `/api/collections/eod-report` | Authenticated | End-of-day collection tally report |
+| `POST` | `/api/collections` | Authenticated | Record payment collection (spot discount > ₹50 triggers approval) |
+| `PUT` | `/api/collections/:id/approve-discount` | `Manager`, `Boss` | Approve pending spot discount & log `AuditLog` |
+
+---
+
+## 8. Payments (`/api/payments`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/payments` | Authenticated | List payment records |
+| `GET` | `/api/payments/eod-report` | Authenticated | End-of-day payments summary |
+| `POST` | `/api/payments` | Authenticated | Record a payment |
+| `PATCH` | `/api/payments/:id/status` | `Admin`, `Boss`, `Manager` | Update payment status (`COLLECTED`, `VERIFIED`, `DISPUTED`) |
+
+---
+
+## 9. Quotations (`/api/quotations`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/quotations` | Authenticated | List quotations |
+| `GET` | `/api/quotations/:id` | Authenticated | Get quotation details |
+| `POST` | `/api/quotations` | Authenticated | Create quotation (low-margin quotes require approval) |
+| `PUT` | `/api/quotations/:id/approve` | `Admin`, `Boss`, `Manager` | Approve low-margin quotation |
+| `PUT` | `/api/quotations/:id/reject` | `Admin`, `Boss`, `Manager` | Reject quotation |
+| `POST` | `/api/quotations/:id/convert` | Authenticated | Convert approved quotation into an `Order` |
+
+---
+
+## 10. Estimates (`/api/estimates`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/estimates` | Authenticated | List estimates |
+| `GET` | `/api/estimates/:id` | Authenticated | Get single estimate |
+| `POST` | `/api/estimates` | Authenticated | Create bulk estimate |
+| `PUT` | `/api/estimates/:id/approve` | `Manager`, `Boss`, `Admin` | Approve estimate |
+| `PUT` | `/api/estimates/:id/reject` | `Manager`, `Boss`, `Admin` | Reject estimate |
+| `POST` | `/api/estimates/:id/convert` | Authenticated | Convert estimate to an `Order` |
+
+---
+
+## 11. Project Orders (`/api/project-orders`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/project-orders` | Authenticated | List project/contractor orders |
+| `GET` | `/api/project-orders/:id` | Authenticated | Get single project order |
+| `POST` | `/api/project-orders` | Authenticated | Create project quotation |
+| `PUT` | `/api/project-orders/:id/approve` | `Manager`, `Boss`, `Admin` | Approve project order |
+| `PUT` | `/api/project-orders/:id/reject` | `Manager`, `Boss`, `Admin` | Reject project order |
+| `POST` | `/api/project-orders/:id/convert` | Authenticated | Convert project quotation to active order |
+
+---
+
+## 12. Credit Requests (`/api/credit`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/credit/request` | Authenticated | Request a retailer credit limit increase |
+| `GET` | `/api/credit/pending` | `Admin`, `Boss`, `Manager` | List pending credit limit requests |
+| `PUT` | `/api/credit/:id/approve` | `Admin`, `Boss`, `Manager` | Approve credit limit increase |
+| `PUT` | `/api/credit/:id/reject` | `Admin`, `Boss`, `Manager` | Reject credit limit increase |
+
+---
+
+## 13. Dashboards (`/api/dashboard`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/dashboard/boss` | `Boss`, `Admin` | Revenue, collections, brand stats, 7-day trend, aging ledger |
+| `GET` | `/api/dashboard/admin` | `Admin` | System administration metrics |
+| `GET` | `/api/dashboard/manager` | `Manager`, `Admin`, `Boss` | Pending quotations, credit requests, approvals, spot discounts |
+| `GET` | `/api/dashboard/warehouse` | `Warehouse`, `Admin`, `Boss` | Warehouse pick/pack queue |
+| `GET` | `/api/dashboard/salesman` | `Salesman` | Salesman daily orders and collections |
+
+---
+
+## 14. Manager Operations (`/api/manager`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/manager/performance` | `Admin`, `Manager` | Salesmen performance metrics |
+| `PUT` | `/api/manager/order-status/:id` | `Admin`, `Manager`, `Warehouse` | Update order status |
+| `PUT` | `/api/manager/reassign-retailer/:id` | `Admin`, `Manager` | Reassign retailer to another salesman |
+| `GET` | `/api/manager/debt-report` | `Admin`, `Manager` | Outstanding debt aging report |
+
+---
+
+## 15. Analytics (`/api/analytics`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/analytics/boss` | `Boss`, `Admin` | Executive analytics data |
+| `GET` | `/api/analytics/reorder` | `Manager`, `Boss`, `Admin` | Inventory reorder analytics |
+
+---
+
+## 16. Suppliers & Supplier POs (`/api/suppliers`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/suppliers` | Authenticated | List suppliers |
+| `GET` | `/api/suppliers/:id` | Authenticated | Get supplier details |
+| `POST` | `/api/suppliers` | `Admin`, `Boss`, `Manager` | Create supplier |
+| `GET` | `/api/suppliers/purchase-orders` | `Admin`, `Boss`, `Manager`, `Warehouse` | List supplier POs |
+| `GET` | `/api/suppliers/purchase-orders/:id` | `Admin`, `Boss`, `Manager`, `Warehouse` | Get single PO |
+| `POST` | `/api/suppliers/purchase-orders` | `Admin`, `Boss`, `Manager`, `Warehouse` | Create supplier PO |
+| `PUT` | `/api/suppliers/purchase-orders/:id/status` | `Admin`, `Boss`, `Manager`, `Warehouse` | Update PO status |
+| `POST` | `/api/suppliers/purchase-orders/receive` | `Admin`, `Boss`, `Manager`, `Warehouse` | Receive stock against PO |
+
+---
+
+## 17. Purchase Orders (`/api/purchase-orders`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/purchase-orders` | `Admin`, `Boss`, `Manager`, `Warehouse` | List purchase orders |
+| `POST` | `/api/purchase-orders` | `Admin`, `Boss`, `Manager`, `Warehouse` | Create purchase order |
+| `PUT` | `/api/purchase-orders/:id/receive` | `Admin`, `Boss`, `Manager`, `Warehouse` | Mark PO received and increment stock |
+
+---
+
+## 18. Deliveries (`/api/deliveries`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/deliveries` | Authenticated | Get active delivery queue for current user |
+| `GET` | `/api/deliveries/all` | `Manager`, `Boss`, `Admin` | List all deliveries |
+| `GET` | `/api/deliveries/history` | Authenticated | Past completed deliveries |
+| `PATCH` | `/api/deliveries/:id/deliver` | Authenticated | Mark delivery as delivered |
+
+---
+
+## 19. Incentives (`/api/incentives`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/incentives/me` | Authenticated | Logged-in salesman's incentives |
+| `GET` | `/api/incentives/all` | `Manager`, `Boss`, `Admin` | All salesman incentives |
+| `GET` | `/api/incentives/summary` | `Manager`, `Boss`, `Admin` | Aggregated incentive summary |
+
+---
+
+## 20. Notifications (`/api/notifications`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/notifications` | Authenticated | Get notifications for user/role |
+| `GET` | `/api/notifications/unread-count` | Authenticated | Get unread notification count |
+| `PATCH` | `/api/notifications/:id/read` | Authenticated | Mark single notification read |
+| `PATCH` | `/api/notifications/mark-all-read` | Authenticated | Mark all notifications read |
+
+---
+
+## 21. External Integrations (`/api/integration`)
+
+| Method | Endpoint | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/integration/tally-sync` | `Admin`, `Boss` | Sync data with Tally ERP 9 |
+| `POST` | `/api/integration/whatsapp-webhook` | Authenticated/Webhook | Handle WhatsApp webhook events |

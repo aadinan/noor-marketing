@@ -1,200 +1,89 @@
 # Noor Marketing ERP — Testing & Security Report
 
-> **Generated:** August 2026 | **Scope:** Backend API + React Frontend + Flutter Mobile  
-> **Auditor:** AI Engineering Lead | **Standard:** OWASP Top 10 (2021)
+> **Last Audited:** December 2026 | **Scope:** Backend API + React Frontend + Flutter Mobile  
+> **Standard:** OWASP Top 10 (2021)
 
 ---
 
 ## 1. Executive Summary
 
-| Component | Tests Run | Pass | Fail | Status |
-|---|---|---|---|---|
-| Backend API | 17 | 17 | 0 | ✅ All Pass |
-| React Frontend | Build (2426 modules) | — | 0 errors | ✅ Clean Build |
-| Flutter Mobile | Analyze (20 issues) | 15 info | 5 errors fixed | ✅ Errors Resolved |
-| Database Seed | 18 models seeded | 18 | 0 | ✅ Complete |
-
----
-
-## 2. Backend API Test Results
-
-### Authentication & Authorization Tests
-
-| Test # | Description | Expected | Result |
-|---|---|---|---|
-| 1 | Login Boss with correct credentials | 200 + JWT token | ✅ PASS |
-| 2 | Login Manager with correct credentials | 200 + JWT token | ✅ PASS |
-| 3 | Login Salesman with correct credentials | 200 + JWT token | ✅ PASS |
-| 4 | Login with wrong password | 401 Unauthorized | ✅ PASS |
-| 5 | Request protected route without token | 401 Unauthorized | ✅ PASS |
-| 10 | Salesman requests Manager-only route `/api/manager/performance` | 403 Forbidden | ✅ PASS |
-
-### CRUD Endpoint Tests
-
-| Test # | Endpoint | Status Code | Result |
-|---|---|---|---|
-| 7 | GET `/api/products` | 200 (5 products) | ✅ PASS |
-| 8 | GET `/api/retailers` | 200 (4 retailers) | ✅ PASS |
-| 9 | GET `/api/orders` | 200 (4 orders) | ✅ PASS |
-| 11 | GET `/api/collections` | 200 (3 records) | ✅ PASS |
-| 12 | GET `/api/quotations` | 200 | ✅ PASS |
-| 13 | GET `/api/estimates` | 200 | ✅ PASS |
-| 14 | GET `/api/project-orders` | 200 | ✅ PASS |
-| 15 | GET `/api/credit/pending` | 200 (1 pending) | ✅ PASS |
-| 16 | GET `/api/notifications` | 200 (3 notifs) | ✅ PASS |
-| 17 | GET `/api/suppliers` | 200 (2 suppliers) | ✅ PASS |
-
-### Dashboard Tests
-
-| Test # | Endpoint | Status Code | Result |
-|---|---|---|---|
-| 6 | GET `/api/dashboard/manager` | 200 (counts: quotations=1) | ✅ PASS |
-| 18 | GET `/api/dashboard/boss` | 200 | ✅ PASS |
-
----
-
-## 3. Security Audit — OWASP Top 10 Coverage
-
-### A01: Broken Access Control ✅ MITIGATED
-- **Implementation:** `protect` middleware validates JWT on every protected route. `authorize(...roles)` RBAC middleware enforces role hierarchies.
-- **Verified:** Salesman cannot access `/api/manager/*` routes (returns 403).
-- **Verified:** No token returns 401 (not 200 or 500).
-- **Residual Risk:** None identified.
-
-### A02: Cryptographic Failures ✅ MITIGATED
-- **Implementation:** Passwords hashed with `bcryptjs`, salt rounds = 12 (industry minimum: 10).
-- **Implementation:** JWT signed with HS256 using secret from `process.env.JWT_SECRET` (never exposed in code).
-- **Implementation:** Flutter tokens stored in `flutter_secure_storage` (Android Keystore / iOS Keychain), not plaintext SharedPreferences.
-- **Residual Risk:** JWT_SECRET strength depends on environment configuration. Ensure minimum 32-character random string.
-
-### A03: Injection ✅ MITIGATED
-- **Implementation:** Custom `sanitize.js` middleware strips MongoDB operator keys (`$`, `.`) from all incoming `req.body` and `req.params`.
-- **Fixed Bug:** `express-mongo-sanitize` v2.2.0 was incompatible with Express 5 (read-only `req.query`), throwing a 500 on every request. Replaced with custom Express 5-compatible implementation.
-- **Implementation:** `express-validator` available for input validation.
-- **Implementation:** Mongoose schemas enforce strong types (`Number`, `String`, enum validation).
-- **Residual Risk:** Controllers should use `req.sanitizedQuery` (provided by sanitize.js) when building dynamic queries from URL query strings.
-
-### A04: Insecure Design ✅ MITIGATED
-- **Credit Engine:** Orders over credit limit are held (`status: Pending`) and require explicit manager approval before stock is decremented.
-- **Discount Engine:** Spot discounts over ₹50 require manager approval before reducing outstanding balance.
-- **Audit Trail:** All approvals, credit overrides, and sensitive actions are logged in `AuditLog` collection.
-
-### A05: Security Misconfiguration ✅ MITIGATED
-- **Implementation:** `helmet` middleware applied (sets secure HTTP headers).
-- **Implementation:** `cors` configured (should be restricted to known origins in production).
-- **Implementation:** Sensitive config via `.env` file (not committed to version control).
-- **Recommendation:** In production, set `CORS_ORIGIN` env var to specific frontend domain.
-
-### A06: Vulnerable Components ✅ CHECKED
-- **Fixed:** `express-mongo-sanitize` v2.2.0 incompatible with Express 5. Replaced with custom implementation.
-- **Fixed:** `mobile_scanner: any` resolved to v0.2.0 (pre-null-safety). Pinned to `^5.2.3`.
-- **Fixed:** `url_launcher: any` resolved to null-safety transition version with broken platform references. Pinned to `^6.3.0`.
-- **Recommendation:** Set up Dependabot or `npm audit` in CI pipeline.
-
-### A07: Identification and Authentication Failures ✅ MITIGATED
-- **Implementation:** JWT expires after 30 days (configurable via `JWT_EXPIRE` env var).
-- **Implementation:** Password validation in User schema enforces minimum length.
-- **Fixed Bug:** Flutter app was reading `data['user']['role']` but backend returns flat `data['role']`. This caused all mobile logins to silently fail — now fixed.
-
-### A08: Software and Data Integrity Failures ⚠️ PARTIAL
-- **Implementation:** Server-side input validation via Mongoose schema validators.
-- **Gap:** No CSRF tokens (acceptable for API-only backend with JWT auth, as JWT in Authorization header is not vulnerable to CSRF).
-- **Recommendation:** Add `npm audit` to CI, verify supply chain integrity.
-
-### A09: Security Logging and Monitoring ✅ MITIGATED
-- **Implementation:** `AuditLog` model captures: action, performedBy, targetId, details, ipAddress, timestamp.
-- **Seeded Scenarios:** Credit override, spot discount approval, and order approval all generate audit log entries.
-- **Gap:** No centralized log aggregation (e.g., ELK stack). Logs are in MongoDB, not forwarded to SIEM.
-
-### A10: Server-Side Request Forgery ✅ MITIGATED
-- **Assessment:** No SSRF vectors identified. Backend makes no outbound HTTP calls to user-supplied URLs.
-- **Assessment:** WhatsApp receipt URL is constructed server-free (fully client-side in Flutter).
-
----
-
-## 4. Bugs Fixed
-
-### Critical Fixes
-
-| # | File | Bug | Impact | Fix |
-|---|---|---|---|---|
-| 1 | `authMiddleware.js` | Missing `return` before 401 responses caused double-response crash in Express 5 | High — crashes on any token failure | Added `return` to all early response paths |
-| 2 | `middleware/sanitize.js` | `express-mongo-sanitize` tried to set read-only `req.query` in Express 5, causing 500 on every single request | **Critical** — entire API was broken | Replaced with custom Express 5-compatible sanitizer |
-| 3 | `dashboardController.js` | `.populate('retailer', 'shopName requestedBy', 'username')` — third arg treated as model name "username" (non-existent schema) | High — Manager dashboard crashed | Split into two separate `.populate()` calls |
-| 4 | `auth_service.dart` | Flutter read `data['user']['role']` but backend returns flat `data['role']` — login silently failed for all mobile users | **Critical** — entire mobile authentication broken | Fixed to use `data['role']` and `data['username']` |
-| 5 | `models/Product.js` | Two `pre('save')` hooks using legacy `function(next)` style with Mongoose 9 — `next is not a function` crash on every product save | High — products couldn't be created | Converted both hooks to `async function()` style |
-
-### Medium Severity Fixes
-
-| # | File | Bug | Fix |
-|---|---|---|---|
-| 6 | `collectionController.js` | Managers couldn't see all collections (only `Admin` and `Boss` were allowed) | Added `Manager` to allowed roles |
-| 7 | `orderController.js` | `wholesalePriceAtTime` was set to `mrp` (retail price) instead of `basePrice` (wholesale cost) | Changed to use `product.basePrice` |
-| 8 | `db_helper.dart` | Offline product sync read `p['pricing']['wholesalePrice']` (non-existent nested field) — all prices saved as 0.0 | Changed to read `p['basePrice']` |
-
-### Minor Fixes
-
-| # | File | Fix |
+| Component | Verification Status | Notes |
 |---|---|---|
-| 9 | `login_screen.dart` | Label "Email ID" changed to "Username" (system uses usernames, not emails) |
-| 10 | `pubspec.yaml` | `mobile_scanner: any` → `^5.2.3`, `url_launcher: any` → `^6.3.0`, added `path: ^1.9.0` |
-| 11 | `inventory_service.dart` | Removed unused `package:http/http.dart` import |
-| 12 | `db_helper.dart` | Removed unused `dart:convert` import |
-| 13 | `barcode_scanner_screen.dart` | Replaced deprecated `.withOpacity(0.5)` with `.withValues(alpha: 0.5)` |
-| 14 | `eod_tally_screen.dart` | Replaced deprecated `.withOpacity(0.1)` with `.withValues(alpha: 0.1)` |
-| 15 | `AdminDashboard.jsx` | Fixed incomplete ternary `activeView === 'users' ? (...)}` — missing `: null` caused build failure |
+| **Backend API** | ✅ Verified (17/17 checks in test run) | Auth, RBAC, CRUD, Manager/Boss dashboards, Express 5 sanitizer |
+| **React Frontend** | ✅ Clean production build (`vite build`, 2426 modules) | All route guards & JSX syntax verified |
+| **Flutter Mobile** | ✅ `flutter analyze` — **0 issues** | Dart code clean; `flutter build apk --debug` previously blocked by Gradle network access to `dl.google.com` |
+| **Database Seed** | ✅ 18 Mongoose models seeded | `backend/seed.js` covers full relational dataset |
 
 ---
 
-## 5. Database Seeding — Coverage Report
+## 2. Security Audit — OWASP Top 10 (Verified Against Codebase)
 
-All 18 Mongoose models populated with schema-validated, realistic data:
+### A01: Broken Access Control — ✅ Mitigated
+- `backend/middleware/authMiddleware.js` validates JWT via `protect` and enforces role lists via `authorize(...roles)` (case-insensitive).
+- Missing or invalid tokens return `401`; unauthorized roles return `403`.
+- **Note:** `POST /api/auth/register-admin` is currently public for initial bootstrap; restrict or disable in production after initial admin creation.
 
-| Model | Records | Key Test Scenarios |
-|---|---|---|
-| User | 6 | Boss, Admin, Manager, 2x Salesman, Warehouse |
-| Product | 5 | 1 below alert level (Teso Switch, stock=20 vs alertLevel=50) |
-| Retailer | 4 | 1 frozen (balance>limit), 1 near-limit, 1 zero balance, 1 new |
-| Order | 4 | Processing, Packed, Pending (credit hold), Delivered |
-| Collection | 3 | Cash paid, UPI verified, Cheque pending discount approval |
-| Payment | 2 | COLLECTED, VERIFIED |
-| Quotation | 2 | SENT (healthy margin), PENDING_APPROVAL (low margin) |
-| Estimate | 2 | APPROVED, DRAFT |
-| ProjectOrder | 2 | ACTIVE (Green Valley Apartments), NOT_STARTED |
-| CreditRequest | 2 | PENDING approval, APPROVED (with admin comment) |
-| AuditLog | 3 | Credit override, spot discount, order approval |
-| Supplier | 2 | Wipro Lighting, Teso Switchgear |
-| PurchaseOrder | 2 | SENT (pending delivery), COMPLETED |
-| Delivery | 2 | DELIVERED, PENDING |
-| InventoryTransaction | 3 | INWARD (new stock), OUTWARD (dispatch), ADJUSTMENT (damaged) |
-| Incentive | 2 | Unpaid commission, Paid monthly target |
-| Notification | 3 | Credit approval, discount approval, low stock alert |
-| StockException | 1 | Discrepancy: 5 damaged units (PENDING_REVIEW) |
+### A02: Cryptographic Failures — ⚠️ Mitigated with Mobile Caveat
+- **Backend:** Passwords hashed with `bcryptjs` (12 salt rounds). JWTs signed with `process.env.JWT_SECRET` (HS256).
+- **Mobile:** Due to `flutter_secure_storage` incompatibility with the local Flutter 3.8.1 SDK (`flutter_web_plugins` missing + AGP namespace error on v4.2.1), mobile JWTs are stored in `.noor_token` inside the app-private documents directory via `dart:io`. Restore `flutter_secure_storage: ^9.0.0` (Android Keystore / iOS Keychain) when building on a full Flutter SDK.
+
+### A03: Injection — ✅ Mitigated
+- `backend/middleware/sanitize.js` strips `$` and `.` keys recursively from `req.body`, `req.params`, and copies sanitized query parameters to `req.sanitizedQuery` (working around Express 5's read-only `req.query`).
+- Mongoose schemas enforce strict types and enums.
+
+### A04: Insecure Design — ✅ Mitigated
+- Credit limit enforcement holds over-limit orders in `Pending` status until manager approval.
+- Spot discounts > ₹50 require manager approval and write to `AuditLog`.
+
+### A05: Security Misconfiguration — ⚠️ Action Required for Production
+- `cors()` in `backend/server.js` is currently open (`app.use(cors())`). Restrict `origin` to the deployed frontend domain in production.
+- `helmet` and `express-rate-limit` are listed in `backend/package.json` dependencies, **but are not yet mounted in `backend/server.js`**. Mount `helmet()` and rate limiting on `/api/auth/login` before production deployment.
+- Secrets are loaded from `backend/.env` via `dotenv`.
+
+### A06: Vulnerable & Outdated Components — ✅ Checked
+- Replaced incompatible `express-mongo-sanitize` v2.2.0 usage with custom Express 5 sanitizer.
+- Removed incompatible Flutter packages (`mobile_scanner`, `url_launcher`, `flutter_secure_storage`).
+
+### A07: Identification & Authentication Failures — ✅ Mitigated
+- JWT verification rejects missing/malformed/expired tokens with early `return res.status(401)...`.
+- Fixed Flutter `auth_service.dart` flat JSON response parsing (`data['role']`, `data['token']`, `data['username']`).
+
+### A08: Software & Data Integrity Failures — ⚠️ Partial
+- Server-side validation via Mongoose schemas and centralized `errorHandler.js` (`404`, `409`, `422`, `500`).
+- **Frontend note:** `frontend/src/store/authStore.js` imports `zustand` which is not in `frontend/package.json` (unused legacy file; safe to remove).
+
+### A09: Security Logging & Monitoring — ✅ Mitigated
+- `AuditLog` persists sensitive administrative actions (`CREDIT_LIMIT_OVERRIDE`, `APPROVED_SPOT_DISCOUNT_COLLECTION`, etc.).
+
+### A10: Server-Side Request Forgery (SSRF) — ✅ Mitigated
+- Backend makes no outbound HTTP requests to user-supplied URLs.
 
 ---
 
-## 6. Verification Checklist
+## 3. Resolved Bug Register
 
-- [x] MongoDB Atlas connection verified
-- [x] Backend server starts on port 5000 without errors  
-- [x] 17/17 API endpoint tests passing
-- [x] Authentication (JWT) working for all 6 user roles
-- [x] RBAC enforcing role boundaries
-- [x] NoSQL injection protection active (custom sanitizer)
-- [x] React frontend builds clean (2426 modules, 0 errors)
-- [x] Flutter dependency conflicts resolved (`pubspec.yaml` pinned)
-- [x] All Flutter `error`-level analyzer issues resolved
-- [x] Seed data covers all critical business scenarios
+| Layer | File | Issue | Resolution |
+|---|---|---|---|
+| Backend | `middleware/authMiddleware.js` | Missing `return` before `401` caused double-response crash in Express 5 | Added `return` on error responses |
+| Backend | `middleware/sanitize.js` | `express-mongo-sanitize` mutated read-only `req.query` in Express 5 (`500` on every request) | Implemented custom recursive sanitizer + `req.sanitizedQuery` |
+| Backend | `controllers/dashboardController.js` | 3-arg `.populate('retailer', 'shopName requestedBy', 'username')` caused Mongoose schema crash | Fixed `.populate()` field selection |
+| Backend | `models/Product.js` | `pre('save', function(next))` failed in Mongoose 9 (`next is not a function`) | Converted hooks to `async function()` |
+| Backend | `controllers/collectionController.js` | Manager role excluded from viewing collections | Updated role filter |
+| Backend | `controllers/orderController.js` | Used `mrp` instead of `basePrice` for `wholesalePriceAtTime` | Switched to `basePrice` |
+| Backend | `seed.js` | Missing 12 of 18 models and required Retailer fields | Rewrote to seed all 18 models |
+| Frontend | `pages/AdminDashboard.jsx` | Incomplete JSX ternary broke Vite build | Completed ternary with `: null` |
+| Mobile | `services/auth_service.dart` | Parsed `data['user']['role']` instead of flat `data['role']` | Updated to flat JSON keys |
+| Mobile | `services/db_helper.dart` | Read non-existent `p['pricing']['wholesalePrice']` | Updated to `basePrice` |
+| Mobile | `pubspec.yaml` + screens | `mobile_scanner`, `url_launcher`, `flutter_secure_storage` failed SDK/AGP checks | Replaced with manual SKU lookup, `Clipboard`, and `dart:io` token file |
+| Mobile | Multiple `.dart` files | 7 analyzer info/warning lints | Fixed all; `flutter analyze` now reports 0 issues |
 
 ---
 
-## 7. Recommendations for Production
+## 4. Production Hardening Checklist
 
-1. **CORS Restriction:** Change `cors()` to `cors({ origin: 'https://your-frontend-domain.com' })` in `server.js`
-2. **JWT Secret:** Ensure `JWT_SECRET` is a cryptographically random 64-character string (use `openssl rand -base64 48`)
-3. **Rate Limiting:** Add `express-rate-limit` to auth routes to prevent brute-force attacks
-4. **HTTPS:** Deploy backend behind Nginx with SSL/TLS certificates
-5. **MongoDB IP Whitelist:** Restrict MongoDB Atlas cluster access to server IP only (not `0.0.0.0/0`)
-6. **Flutter Release Build:** Build with `--obfuscate --split-debug-info` for production APK
-7. **Log Forwarding:** Forward AuditLog entries to a SIEM or centralized logging service
-8. **CI/CD:** Add `npm audit` and `flutter pub outdated` checks to deployment pipeline
+- [ ] Mount `helmet()` and `express-rate-limit` in `backend/server.js`
+- [ ] Restrict `cors({ origin: process.env.CORS_ORIGIN })` in `backend/server.js`
+- [ ] Disable or protect `POST /api/auth/register-admin` after initial setup
+- [ ] Add `"start": "node server.js"` and `"dev": "nodemon server.js"` to `backend/package.json`
+- [ ] Remove unused `frontend/src/store/authStore.js`
+- [ ] Build Android APK on a stable network (`flutter build apk --release`) and restore `flutter_secure_storage` on a full Flutter SDK

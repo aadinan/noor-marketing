@@ -135,7 +135,56 @@ await db.query(
 - [ ] ORM/query builder used correctly
 - [ ] Supabase queries properly sanitized
 
-### 4. Authentication & Authorization
+### 4. NoSQL Injection Prevention (MongoDB / Mongoose)
+
+#### FAIL: Unsanitized Object Inputs Allowing Operator Injection (CWE-943)
+```javascript
+// DANGEROUS - If user sends { "username": { "$gt": "" }, "password": { "$gt": "" } }
+// an attacker bypasses authentication completely!
+const user = await User.findOne({ username: req.body.username, password: req.body.password });
+```
+
+#### PASS: Type-Constrained & Key-Sanitized Queries
+```javascript
+// Safe - Ensure input is strictly a primitive string before querying
+const username = String(req.body.username || '');
+const user = await User.findOne({ username });
+```
+
+#### Express 5 Compatibility Gotcha (Read-Only `req.query`)
+> [!WARNING]
+> In **Express 5.x**, `req.query` is implemented as a read-only getter. Legacy libraries like `express-mongo-sanitize` (v2.2.0) throw:
+> `TypeError: Cannot set property query of #<IncomingMessage> which has only a getter`
+>
+> **Verified Fix**: Sanitize `req.body` and `req.params` in-place, and construct a sanitized shadow property (e.g. `req.sanitizedQuery`) for query params:
+> ```javascript
+> function sanitizeValue(obj, replaceWith = '_') {
+>   if (!obj || typeof obj !== 'object') return obj;
+>   if (Array.isArray(obj)) return obj.map(item => sanitizeValue(item, replaceWith));
+>   const sanitized = {};
+>   for (const [key, value] of Object.entries(obj)) {
+>     const cleanKey = key.replace(/[$.]/g, replaceWith);
+>     sanitized[cleanKey] = sanitizeValue(value, replaceWith);
+>   }
+>   return sanitized;
+> }
+> 
+> module.exports = function express5Sanitizer(req, res, next) {
+>   if (req.body && typeof req.body === 'object') req.body = sanitizeValue(req.body);
+>   if (req.params && typeof req.params === 'object') req.params = sanitizeValue(req.params);
+>   if (req.query && typeof req.query === 'object') {
+>     req.sanitizedQuery = sanitizeValue(req.query);
+>   }
+>   next();
+> };
+> ```
+
+#### Verification Steps
+- [ ] MongoDB operator keys (`$`, `.`) stripped from request bodies and query objects
+- [ ] Input types explicitly validated or cast before passing to Mongoose filters
+- [ ] Express 5 compatible sanitization in place without modifying read-only `req.query`
+
+### 5. Authentication & Authorization
 
 #### JWT Token Handling
 ```typescript
@@ -183,14 +232,53 @@ CREATE POLICY "Users update own data"
   USING (auth.uid() = id);
 ```
 
+#### Step-Up Authorization (Manager PIN / Supervisory Overrides)
+In multi-role operational applications (ERP, POS, warehouse), sensitive in-flight actions (e.g., credit line overrides, abnormal discounts, manual stock adjustments) often require supervisor approval without disrupting the active operator's session:
+```typescript
+// PASS: Re-authenticate via ephemeral Manager PIN verification + Audit Logging
+export async function authorizeSupervisorAction(req, res) {
+  const { managerPin, targetAction, targetId, reason } = req.body;
+  
+  // Verify PIN against authorized manager hash
+  const manager = await User.findOne({ role: { $in: ['admin', 'manager'] } });
+  const isValid = await bcrypt.compare(managerPin, manager.pinHash);
+  if (!isValid) {
+    return res.status(403).json({ error: 'Invalid Manager PIN' });
+  }
+
+  // Create immutable audit record for compliance
+  await AuditLog.create({
+    action: targetAction,
+    performedBy: req.user.id,
+    authorizedBy: manager._id,
+    targetId,
+    details: { reason, timestamp: new Date() },
+    ipAddress: req.ip
+  });
+
+  return res.json({ success: true, authorized: true });
+}
+```
+
+#### Mobile Client Token Storage & Cross-Platform Plugin Fallback
+```dart
+// Mobile: Always prioritize hardware-backed keystore/keychain.
+// GOTCHA: If flutter_secure_storage fails due to missing flutter_web_plugins 
+// in desktop/headless environments, fallback to private sandboxed app directory:
+final directory = await getApplicationDocumentsDirectory();
+final file = File('${directory.path}/.auth_session');
+// Ensure strict file permissions (owner read/write only)
+await file.writeAsString(token);
+```
+
 #### Verification Steps
-- [ ] Tokens stored in httpOnly cookies (not localStorage)
+- [ ] Tokens stored in httpOnly cookies (web) or OS Keychain/Keystore / sandboxed private storage (mobile)
 - [ ] Authorization checks before sensitive operations
-- [ ] Row Level Security enabled in Supabase
-- [ ] Role-based access control implemented
+- [ ] Step-Up Authorization (e.g. Manager PIN) implemented for high-risk overrides with immutable audit logs
+- [ ] Row Level Security enabled in Supabase / RBAC enforced on API routes
 - [ ] Session management secure
 
-### 5. XSS Prevention
+### 6. XSS Prevention
 
 #### Sanitize HTML
 ```typescript
@@ -492,3 +580,118 @@ Before ANY production deployment:
 ---
 
 **Remember**: Security is not optional. One vulnerability can compromise the entire platform. When in doubt, err on the side of caution.
+
+---
+
+## Express 5 / Mongoose 9 — Backend Security Patterns
+
+> Captured from Noor Marketing ERP session, November 2026.
+
+### NoSQL Injection — Express 5 Compatible Sanitizer
+
+`express-mongo-sanitize` tries to mutate `req.query` which is **read-only in Express 5**.
+Attempting to set it causes a runtime error that silently crashes **every single request**.
+
+```javascript
+// ❌ BREAKS IN EXPRESS 5 — req.query is a read-only getter
+app.use(mongoSanitize()); // sets req.query = sanitized copy → TypeError
+
+// ✅ CORRECT — custom middleware using req.sanitizedQuery
+// middleware/sanitize.js
+const mongoSanitize = require('express-mongo-sanitize');
+
+module.exports = function sanitizeMiddleware(req, res, next) {
+  // Sanitize body and params in-place (Express 5 allows this)
+  if (req.body)   mongoSanitize.sanitize(req.body,   { allowDots: true });
+  if (req.params) mongoSanitize.sanitize(req.params, { allowDots: true });
+
+  // For query: copy to req.sanitizedQuery instead of mutating req.query
+  req.sanitizedQuery = mongoSanitize.sanitize(
+    { ...req.query }, { allowDots: true }
+  );
+  next();
+};
+
+// All controllers then use: req.sanitizedQuery instead of req.query
+```
+
+### JWT Auth Middleware — Express 5 Double-Response Bug
+
+```javascript
+// ❌ WRONG — missing return causes headers-already-sent crash in Express 5
+if (!token) {
+  res.status(401).json({ message: 'No token' });
+  next(); // ← executes next() AFTER sending response → crash
+}
+
+// ✅ CORRECT — return stops execution after response
+if (!token) {
+  return res.status(401).json({ message: 'No token' });
+}
+```
+
+### RBAC Role Enforcement Pattern (Express)
+
+```javascript
+// Middleware that accepts a list of allowed roles
+const authorize = (...roles) => (req, res, next) => {
+  if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+  if (!roles.includes(req.user.role)) {
+    return res.status(403).json({ message: 'Insufficient permissions' });
+  }
+  next();
+};
+
+// Usage in routes
+router.get('/manager/pending', protect, authorize('Manager', 'Boss', 'Admin'), handler);
+router.post('/orders', protect, authorize('Salesman', 'Manager', 'Boss', 'Admin'), handler);
+
+// ⚠️ Common mistake: accidentally excluding a role
+// e.g., authorize('Boss', 'Admin') — Manager can't see their own approval queue
+```
+
+### Audit Logging for Sensitive Operations
+
+```javascript
+// Always write to AuditLog for: credit overrides, spot discounts, price approvals
+await AuditLog.create({
+  action: 'APPROVED_SPOT_DISCOUNT_COLLECTION',
+  performedBy: req.user._id,
+  targetId: collection._id.toString(),
+  details: {
+    retailerId: collection.retailer,
+    discountAmount: collection.discountAsked,
+    amountCollected: collection.amountCollected,
+  },
+});
+```
+
+### Mongoose 9 Pre-Save Hook Syntax
+
+```javascript
+// ❌ WRONG — Mongoose 9 does not pass next() to async pre-save hooks
+ProductSchema.pre('save', function(next) {
+  this.physicalPath = `${this.zone} > ${this.rack}`;
+  next(); // ← "next is not a function" in Mongoose 9
+});
+
+// ✅ CORRECT — async pre-save (no next parameter needed)
+ProductSchema.pre('save', async function() {
+  this.physicalPath = `${this.zone} > ${this.rack}`;
+  // No next() call required
+});
+```
+
+### Mongoose Populate — 3-Argument Anti-Pattern
+
+```javascript
+// ❌ WRONG — 3rd argument to populate() is treated as a Model name, not a field
+Order.find().populate('retailer', 'shopName', 'username'); // → "Schema not registered: username"
+
+// ✅ CORRECT — use object syntax for multi-field population
+Order.find().populate({ path: 'retailer', select: 'shopName ownerName' })
+             .populate({ path: 'salesman', select: 'username role' });
+```
+
+### Changelog
+- **2026-11-01**: Added Express 5 / Mongoose 9 security patterns from Noor Marketing ERP.

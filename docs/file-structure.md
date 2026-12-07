@@ -1,66 +1,76 @@
 # File & Project Structure
 
-This document outlines the file and directory structure of the Noor Marketing workspace, which consists of a Node.js backend, a Vite/React frontend, and a Flutter mobile app (`inventory_mobile`).
+This document outlines the actual directory structure of the Noor Marketing ERP monorepo.
 
 ## Root Directory
 
 ```text
 noor-marketing/
-├── backend/          # Node.js + Express backend service
-├── docs/             # Technical documentation
-├── frontend/         # React (Vite) web dashboard application
-├── inventory_mobile/ # Flutter mobile application
-└── README.md         # Developer onboarding guide
+├── backend/              # Node.js + Express 5 REST API
+├── docs/                 # Project technical documentation
+├── frontend/             # React 19 + Vite + Tailwind CSS web dashboard
+├── inventory_mobile/     # Flutter mobile application (offline-first SQLite)
+├── package.json          # Root package manifest
+└── README.md             # Developer onboarding guide & doc index
 ```
 
 ## Backend (`/backend`)
-The backend is a Node.js API built with Express and MongoDB.
 
 ```text
 backend/
-├── config/           # Configuration files (e.g., database connection)
-├── controllers/      # Route handlers/business logic (e.g., userController.js)
-├── middleware/       # Express middlewares (authMiddleware.js, errorHandler.js)
-├── models/           # Mongoose schemas and data models (User, Product, Order)
-├── routes/           # Express API route definitions
-├── services/         # Complex business logic and background services (e.g., creditEngine.js)
-├── utils/            # Helper utilities and shared functions
-├── server.js         # Entry point for the Node.js application
-└── seed.js           # Database seeding script for development
+├── config/
+│   └── db.js                 # MongoDB Mongoose connection
+├── controllers/              # 20 route controllers
+├── middleware/
+│   ├── authMiddleware.js     # protect (JWT) & authorize (RBAC)
+│   ├── errorHandler.js       # Centralized CastError/11000/ValidationError handler
+│   ├── sanitize.js           # Custom Express 5-safe NoSQL sanitizer
+│   └── validationMiddleware.js
+├── models/                   # 18 Mongoose schemas
+├── routes/                   # 21 Express route modules
+├── services/
+│   └── creditEngine.js
+├── test/
+│   └── auth.test.js
+├── utils/
+│   ├── creditEngine.js       # Weekly cron credit limit recalculation
+│   └── inventoryEngine.js    # ABC velocity & dynamic reorder point engine
+├── seed.js                   # Comprehensive 18-model database seeder
+├── server.js                 # Express 5 entrypoint (Port 5000)
+└── README.md
 ```
 
 ## Frontend (`/frontend`)
-The frontend is a single-page application (SPA) built using React, Vite, and Tailwind CSS.
 
 ```text
 frontend/
-├── public/           # Static assets
+├── public/
 ├── src/
-│   ├── api/          # Axios configuration and API clients
-│   ├── assets/       # Images, icons, and local assets
-│   ├── components/   # Reusable UI components (Modals, Cards, Navbars)
-│   ├── pages/        # Top-level route components (Dashboards, Forms, Lists)
-│   ├── store/        # State management (e.g., Zustand authStore.js)
-│   ├── utils/        # Shared helper functions (e.g., receiptHelper.js)
-│   ├── App.jsx       # Root component and router configuration
-│   └── index.css     # Global styles and Tailwind configuration
-├── index.html        # HTML entry point
-├── tailwind.config.js# Tailwind CSS configuration
-└── vite.config.js    # Vite bundler configuration
+│   ├── api/axios.js          # Axios instance with Bearer token interceptor
+│   ├── assets/
+│   ├── components/           # 12 UI components + layout/AppLayout.jsx
+│   ├── pages/                # 25 page views (Dashboards, Orders, Retailers, etc.)
+│   ├── store/authStore.js    # Unused legacy store (auth uses localStorage)
+│   ├── utils/receiptHelper.js
+│   ├── App.jsx               # Router + online offlineCollections sync
+│   └── main.jsx
+├── index.html
+├── tailwind.config.js
+└── vite.config.js
 ```
 
 ## Mobile App (`/inventory_mobile`)
-The mobile application is built using Flutter for cross-platform deployment.
 
 ```text
 inventory_mobile/
-├── android/          # Android-specific build configuration
-├── ios/              # iOS-specific build configuration
+├── android/                  # Android Gradle build config
+├── ios/                      # iOS Xcode config
 ├── lib/
-│   ├── models/       # Dart data models (e.g., retailer.dart)
-│   ├── screens/      # UI screens (e.g., dashboard_screen.dart, barcode_scanner_screen.dart)
-│   ├── services/     # API integration, offline sync, and local DB (SQLite) helpers
-│   └── main.dart     # Flutter app entry point
-├── pubspec.yaml      # Dart dependencies and project metadata
-└── analysis_options.yaml # Linting and code analysis rules
+│   ├── models/retailer.dart
+│   ├── screens/              # 12 Flutter screens
+│   ├── services/             # 8 services (Auth, API, SQLite DBHelper, OfflineSync, etc.)
+│   └── main.dart             # MultiProvider + AuthService entrypoint
+├── test/widget_test.dart
+├── pubspec.yaml
+└── analysis_options.yaml
 ```
