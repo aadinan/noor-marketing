@@ -102,6 +102,9 @@ ProductSchema.pre('save', async function() {
 });
 
 // --- 7. INDEXES ---
+ProductSchema.index({ category: 1, isActive: 1 });
+ProductSchema.index({ brand: 1, isActive: 1 });
+ProductSchema.index({ 'inventory.stockCount': 1 });
 ProductSchema.index({ 'inventory.location.zone': 1 });
 ProductSchema.index({ 'inventory.restockStatus': 1 });
 ProductSchema.index({ 'metrics.classification': 1 });

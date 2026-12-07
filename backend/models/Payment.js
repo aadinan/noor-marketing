@@ -36,7 +36,13 @@ const PaymentSchema = new mongoose.Schema({
   // Link to specific Invoice (Optional - used if paying for a specific bill)
   orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order' },
 
+  clientSyncId: { type: String, trim: true },
   notes: String
 }, { timestamps: true });
+
+PaymentSchema.index({ clientSyncId: 1 }, { unique: true, sparse: true });
+PaymentSchema.index({ retailer: 1, createdAt: -1 });
+PaymentSchema.index({ collectedBy: 1, createdAt: -1 });
+PaymentSchema.index({ status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Payment', PaymentSchema);

@@ -26,7 +26,7 @@ const CreateQuotation = () => {
         ]);
         setRetailers(rRes.data.data || rRes.data);
         setProducts(pRes.data.products || pRes.data.data || pRes.data);
-      } catch (err) {
+      } catch {
         toast.error("Failed to load data");
       }
     };
@@ -64,7 +64,7 @@ const CreateQuotation = () => {
         toast.success("Quote Created Successfully!");
       }
       navigate('/quotations');
-    } catch (err) {
+    } catch {
       toast.error("Failed to create quote");
     } finally {
       setSubmitting(false);

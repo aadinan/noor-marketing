@@ -21,45 +21,54 @@ const PurchaseOrderForm = () => {
     items: [{ productId: '', quantity: 1, unitCost: 0 }]
   });
 
+  const [reloadKey, setReloadKey] = useState(0);
+
   useEffect(() => {
-    fetchPOs();
+    let active = true;
+    const loadPOs = async () => {
+      try {
+        setLoading(true);
+        const { data } = await api.get('/purchase-orders');
+        if (active) {
+          setPurchaseOrders(data.purchaseOrders || data || []);
+        }
+      } catch {
+        if (active) {
+          toast.error('Failed to load purchase orders');
+          setPurchaseOrders([]);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    const loadDropdowns = async () => {
+      try {
+        const [suppRes, prodRes] = await Promise.all([
+          api.get('/suppliers'),
+          api.get('/products')
+        ]);
+        if (active) {
+          setSuppliers(suppRes.data.suppliers || suppRes.data || []);
+          setProducts(prodRes.data.products || prodRes.data || []);
+        }
+      } catch {
+        if (active) {
+          toast.error('Failed to load suppliers or products');
+        }
+      }
+    };
+
+    loadPOs();
     if (activeTab === 'new') {
-      fetchDropdowns();
+      loadDropdowns();
     }
-  }, [activeTab]);
+    return () => { active = false; };
+  }, [activeTab, reloadKey]);
 
-  const fetchPOs = async () => {
-    try {
-      setLoading(true);
-      const { data } = await api.get('/purchase-orders');
-      setPurchaseOrders(data.purchaseOrders || data || []);
-    } catch (error) {
-      setPurchaseOrders([
-        { _id: '1', poNumber: 'PO-5001', supplierName: 'ABC Distributors', totalAmount: 45000, status: 'ORDERED', expectedDelivery: '2023-11-10' },
-        { _id: '2', poNumber: 'PO-5002', supplierName: 'Global Traders', totalAmount: 12000, status: 'RECEIVED', expectedDelivery: '2023-10-25' }
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchDropdowns = async () => {
-    try {
-      const [suppRes, prodRes] = await Promise.all([
-        api.get('/suppliers'),
-        api.get('/products')
-      ]);
-      setSuppliers(suppRes.data.suppliers || suppRes.data || [
-        { _id: 's1', name: 'ABC Distributors' }, { _id: 's2', name: 'Global Traders' }
-      ]);
-      setProducts(prodRes.data.products || prodRes.data || [
-        { _id: 'p1', name: 'Cement Bag', basePrice: 350 }, { _id: 'p2', name: 'Steel Rod', basePrice: 1500 }
-      ]);
-    } catch (error) {
-      setSuppliers([{ _id: 's1', name: 'ABC Distributors' }, { _id: 's2', name: 'Global Traders' }]);
-      setProducts([{ _id: 'p1', name: 'Cement Bag', basePrice: 350 }, { _id: 'p2', name: 'Steel Rod', basePrice: 1500 }]);
-    }
-  };
+  const fetchPOs = () => setReloadKey((k) => k + 1);
 
   const handleAddItem = () => {
     setFormData({
@@ -107,7 +116,7 @@ const PurchaseOrderForm = () => {
       toast.success('Purchase Order created');
       setFormData({ supplierId: '', expectedDelivery: '', items: [{ productId: '', quantity: 1, unitCost: 0 }] });
       setActiveTab('list');
-    } catch (error) {
+    } catch {
       toast.error('Failed to create PO');
     }
   };
@@ -117,7 +126,7 @@ const PurchaseOrderForm = () => {
       await api.put(`/purchase-orders/${id}/receive`);
       toast.success('Stock received and inventory updated');
       fetchPOs();
-    } catch (error) {
+    } catch {
       toast.error('Failed to mark as received');
     }
   };
@@ -167,7 +176,7 @@ const PurchaseOrderForm = () => {
                     <div className="flex justify-between items-start mb-3">
                       <div>
                         <h3 className="font-bold text-[#111827] font-mono">{po.poNumber}</h3>
-                        <p className="text-sm font-medium text-[#6B7280]">{po.supplierName}</p>
+                        <p className="text-sm font-medium text-[#6B7280]">{po.supplier?.name || po.supplierName || 'Supplier'}</p>
                       </div>
                       <span className={`text-[10px] px-2 py-1 rounded-full font-bold uppercase ${isPending ? 'bg-[#FFF7ED] text-[#EA580C]' : 'bg-[#F0FDF4] text-[#0D9488]'}`}>
                         {po.status}

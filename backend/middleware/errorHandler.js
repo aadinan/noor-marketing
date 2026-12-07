@@ -26,6 +26,24 @@ const errorHandler = (err, req, res, next) => {
         return res.status(422).json({ success: false, message });
     }
 
+    // MongoDB offline graceful fallback for AI Studio preview
+    if (
+        err.name === 'MongooseError' ||
+        err.name === 'MongoNetworkError' ||
+        err.name === 'MongoServerSelectionError' ||
+        (err.message && (
+            err.message.includes('buffering timed out') ||
+            err.message.includes('Client must be connected') ||
+            err.message.includes('before initial connection is complete')
+        ))
+    ) {
+        console.warn('[AI Studio] Database offline — returning mock empty response');
+        if (req.method === 'GET') {
+            return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});
+        }
+        return res.status(503).json({ success: false, message: 'Service temporarily unavailable (database offline)' });
+    }
+
     res.status(error.statusCode || 500).json({
         success: false,
         message: error.message || 'Server Error'

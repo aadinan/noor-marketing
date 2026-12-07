@@ -1,7 +1,5 @@
 const mongoose = require('mongoose');
 
-console.log("✅ Retailer Model Loaded Correctly"); // This proves you are using the new file
-
 const RetailerSchema = new mongoose.Schema({
   // --- REQUIRED FIELDS ---
   shopName: { type: String, required: true },
@@ -48,12 +46,17 @@ const RetailerSchema = new mongoose.Schema({
   metrics: {
     averagePaymentDays: { type: Number, default: 30 },
     averageMonthlySales: { type: Number, default: 0 },
+    trustScore: { type: Number, default: 80 },
+    lastPaymentDate: { type: Date },
     lastReviewDate: { type: Date }
   }
 
 }, { timestamps: true });
 
-// 🚨 CRITICAL: Ensure NO code exists below this line!
-// Do NOT add any .pre('save') hooks here.
+RetailerSchema.index({ assignedSalesman: 1, isActive: 1 });
+RetailerSchema.index({ creditFrozen: 1, outstandingBalance: -1 });
+RetailerSchema.index({ outstandingBalance: -1 });
+
+// 🚨 CRITICAL: Ensure NO .pre('save') hooks are added below.
 
 module.exports = mongoose.model('Retailer', RetailerSchema);

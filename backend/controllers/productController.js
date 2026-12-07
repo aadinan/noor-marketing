@@ -1,4 +1,5 @@
 const Product = require('../models/Product');
+const { getSafeStringParam, getSafeNumberParam, escapeRegex } = require('../utils/sanitizeQuery');
 
 // @desc    Add a new product to inventory
 // @route   POST /api/products
@@ -55,19 +56,21 @@ exports.createProductQuick = async (req, res) => {
 // @access  Private
 exports.getProducts = async (req, res) => {
   try {
-    // 1. Build Search Logic
-    const keyword = req.query.keyword ? {
+    // 1. Build Search Logic from sanitized Express 5 query
+    const rawKeyword = getSafeStringParam(req, 'keyword');
+    const safePattern = rawKeyword ? escapeRegex(rawKeyword) : '';
+    const keyword = safePattern ? {
       $or: [
-        { name: { $regex: req.query.keyword, $options: 'i' } }, // Case insensitive search by Name
-        { brand: { $regex: req.query.keyword, $options: 'i' } }, // Search by Brand
-        { sku: { $regex: req.query.keyword, $options: 'i' } },   // Search by SKU
-        { productCode: { $regex: req.query.keyword, $options: 'i' } } // Search by Catalog No
+        { name: { $regex: safePattern, $options: 'i' } },
+        { brand: { $regex: safePattern, $options: 'i' } },
+        { sku: { $regex: safePattern, $options: 'i' } },
+        { productCode: { $regex: safePattern, $options: 'i' } }
       ]
     } : {};
 
     // 2. Pagination Logic
-    const page = Number(req.query.page) || 1;
-    const limit = Number(req.query.limit) || 50;
+    const page = Math.max(1, Math.floor(getSafeNumberParam(req, 'page', 1)));
+    const limit = Math.min(200, Math.max(1, Math.floor(getSafeNumberParam(req, 'limit', 50))));
     const skip = (page - 1) * limit;
 
     // 3. Fetch from DB

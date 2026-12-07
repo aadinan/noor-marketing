@@ -23,8 +23,14 @@ const CollectionSchema = new mongoose.Schema({
   },
 
   // OFFLINE SYNC
+  clientSyncId: { type: String, trim: true },
   isOfflineEntry: { type: Boolean, default: false },
   syncedAt: { type: Date, default: Date.now }
 }, { timestamps: true });
+
+CollectionSchema.index({ clientSyncId: 1 }, { unique: true, sparse: true });
+CollectionSchema.index({ salesman: 1, createdAt: -1 });
+CollectionSchema.index({ retailer: 1, createdAt: -1 });
+CollectionSchema.index({ discountStatus: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Collection', CollectionSchema);

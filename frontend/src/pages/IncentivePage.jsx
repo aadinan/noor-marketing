@@ -4,60 +4,50 @@ import { toast } from 'react-toastify';
 import { TrendingUp, IndianRupee, Star, ArrowLeft, Filter } from 'lucide-react';
 import api from '../api/axios';
 
+const getStoredRole = () => {
+  const storedUser = localStorage.getItem('user');
+  if (!storedUser) return 'Salesman';
+  try {
+    const parsed = JSON.parse(storedUser);
+    return parsed?.role || 'Salesman';
+  } catch {
+    return 'Salesman';
+  }
+};
+
 const IncentivePage = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [month, setMonth] = useState('current');
-  const [role, setRole] = useState('Salesman'); // Should be pulled from context/auth
+  const [role] = useState(getStoredRole);
 
   useEffect(() => {
-    // Attempt to determine role from local storage or assume Salesman
-    const storedUser = localStorage.getItem('user');
-    if (storedUser) {
+    let active = true;
+    const loadIncentives = async () => {
       try {
-        const parsed = JSON.parse(storedUser);
-        if (parsed.role) setRole(parsed.role);
-      } catch (e) {}
-    }
-    
-    fetchIncentives();
+        setLoading(true);
+        const endpoint = role === 'Manager' || role === 'Boss' || role === 'Admin' ? '/incentives/all' : '/incentives/me';
+        const response = await api.get(`${endpoint}?month=${month}`);
+        if (active) {
+          setData(response.data);
+        }
+      } catch {
+        if (active) {
+          toast.error('Failed to load incentives');
+          setData({ grandTotal: 0, summary: [], incentives: [] });
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+    loadIncentives();
+    return () => { active = false; };
   }, [month, role]);
 
-  const fetchIncentives = async () => {
-    try {
-      setLoading(true);
-      const endpoint = role === 'Manager' || role === 'Boss' ? '/incentives/all' : '/incentives/me';
-      const response = await api.get(`${endpoint}?month=${month}`);
-      setData(response.data);
-    } catch (error) {
-      toast.error('Failed to load incentives');
-      // Dummy data for fallback if API fails
-      if (role === 'Manager' || role === 'Boss') {
-        setData({
-          grandTotal: 15400,
-          summary: [
-            { id: 1, name: 'Rahul Kumar', totalEarned: 5200, totalPaid: 5200 },
-            { id: 2, name: 'Amit Singh', totalEarned: 4800, totalPaid: 2000 },
-            { id: 3, name: 'Vikram Das', totalEarned: 5400, totalPaid: 0 }
-          ]
-        });
-      } else {
-        setData({
-          grandTotal: 5200,
-          incentives: [
-            { id: 1, orderRef: 'ORD-1023', amount: 1200, status: 'Paid', date: '2023-10-01' },
-            { id: 2, orderRef: 'ORD-1045', amount: 2500, status: 'Paid', date: '2023-10-15' },
-            { id: 3, orderRef: 'ORD-1089', amount: 1500, status: 'Unpaid', date: '2023-10-28' }
-          ]
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const isManagement = role === 'Manager' || role === 'Boss';
+  const isManagement = role === 'Manager' || role === 'Boss' || role === 'Admin';
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col">

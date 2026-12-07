@@ -25,7 +25,8 @@ exports.requestLimitIncrease = async (req, res) => {
 
 exports.approveCreditRequest = async (req, res) => {
   try {
-    const { requestId, adminComment } = req.body;
+    const requestId = req.params.id || req.body?.requestId;
+    const { adminComment } = req.body || {};
 
     const request = await CreditRequest.findById(requestId);
     if (!request) return res.status(404).json({ msg: "Request not found" });
@@ -68,7 +69,8 @@ exports.getPendingCreditRequests = async (req, res) => {
 
 exports.rejectCreditRequest = async (req, res) => {
   try {
-    const { requestId, adminComment } = req.body;
+    const requestId = req.params.id || req.body?.requestId;
+    const { adminComment } = req.body || {};
 
     const request = await CreditRequest.findById(requestId);
     if (!request) return res.status(404).json({ msg: "Request not found" });
@@ -82,5 +84,120 @@ exports.rejectCreditRequest = async (req, res) => {
     res.json({ msg: "Credit request rejected successfully" });
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+// @desc    Get overdue credit aging breakdown & prioritized retailer list
+// @route   GET /api/credit/aging-report
+// @access  Private (Manager, Boss, Admin)
+exports.getCreditAgingReport = async (req, res) => {
+  try {
+    const { calculateCreditAging, buildPaymentReminderMessage } = require('../utils/creditAging');
+    const { buildWhatsAppDeepLink } = require('../utils/whatsappClient');
+
+    const retailers = await Retailer.find({ outstandingBalance: { $gt: 0 } })
+      .select('shopName ownerName phoneNumber address outstandingBalance creditLimit creditFrozen lastOrderDate metrics createdAt')
+      .lean();
+
+    const report = calculateCreditAging(retailers);
+    const enrichedRetailers = report.retailers.map((row) => {
+      const reminderText = buildPaymentReminderMessage(row);
+      return {
+        ...row,
+        reminderPreview: reminderText,
+        whatsappUrl: buildWhatsAppDeepLink(row.phoneNumber, reminderText),
+      };
+    });
+
+    res.json({
+      success: true,
+      generatedAt: new Date().toISOString(),
+      summary: report.summary,
+      retailers: enrichedRetailers,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Send WhatsApp payment reminders to selected or overdue retailers
+// @route   POST /api/credit/send-reminders
+// @access  Private (Manager, Boss, Admin)
+exports.sendCreditReminders = async (req, res) => {
+  try {
+    const AuditLog = require('../models/AuditLog');
+    const { calculateCreditAging, buildPaymentReminderMessage } = require('../utils/creditAging');
+    const { sendWhatsAppTextMessage } = require('../utils/whatsappClient');
+
+    const { retailerIds, minDaysOverdue = 0 } = req.body || {};
+
+    const query = { outstandingBalance: { $gt: 0 } };
+    if (Array.isArray(retailerIds) && retailerIds.length > 0) {
+      query._id = { $in: retailerIds };
+    }
+
+    const retailers = await Retailer.find(query)
+      .select('shopName ownerName phoneNumber address outstandingBalance creditLimit creditFrozen lastOrderDate metrics createdAt')
+      .lean();
+
+    const { retailers: agedRows } = calculateCreditAging(retailers);
+    const targets = agedRows.filter((row) =>
+      Array.isArray(retailerIds) && retailerIds.length > 0
+        ? true
+        : row.daysOverdue >= Number(minDaysOverdue || 0)
+    );
+
+    if (targets.length === 0) {
+      return res.json({
+        success: true,
+        message: 'No matching overdue retailers found for reminders.',
+        sentCount: 0,
+        results: [],
+      });
+    }
+
+    const results = [];
+    for (const row of targets.slice(0, 50)) {
+      const message = buildPaymentReminderMessage(row);
+      const delivery = await sendWhatsAppTextMessage({
+        to: row.phoneNumber,
+        message,
+      });
+      results.push({
+        retailerId: row._id,
+        shopName: row.shopName,
+        phoneNumber: row.phoneNumber,
+        outstandingBalance: row.outstandingBalance,
+        daysOverdue: row.daysOverdue,
+        ...delivery,
+      });
+    }
+
+    const sentCount = results.filter((r) => r.sent).length;
+    const cloudConfigured = results.some((r) => r.configured);
+
+    AuditLog.create({
+      action: 'CREDIT_REMINDER_SENT',
+      performedBy: req.user._id || req.user.id,
+      targetId: results.map((r) => String(r.retailerId)).join(',').slice(0, 200),
+      details: {
+        targetedCount: results.length,
+        sentViaCloudApi: sentCount,
+        cloudConfigured,
+      },
+      ipAddress: req.ip,
+    }).catch(() => {});
+
+    res.json({
+      success: true,
+      message: cloudConfigured
+        ? `Dispatched ${sentCount}/${results.length} WhatsApp reminders via Cloud API.`
+        : `Generated ${results.length} WhatsApp payment reminder link(s) (Cloud API credentials not configured).`,
+      sentCount,
+      cloudConfigured,
+      results,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 };

@@ -12,7 +12,7 @@ const ProductFinder = () => {
       // Search by SKU or Name
       const res = await api.get(`/products/search?q=${query}`);
       setResult(res.data[0]); // Show top result
-    } catch (err) {
+    } catch {
       console.error("Search failed");
     }
   };

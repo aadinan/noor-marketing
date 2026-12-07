@@ -1,92 +1,266 @@
 const PurchaseOrder = require('../models/PurchaseOrder');
 const Product = require('../models/Product');
+const InventoryTransaction = require('../models/InventoryTransaction');
+const AuditLog = require('../models/AuditLog');
+const { runInTransaction, withSession } = require('../utils/transaction');
 
-// @desc    Create a new Purchase Order
-// @route   POST /api/purchase-orders
-// @access  Private (Manager/Boss/Warehouse)
+const ALLOWED_PO_STATUSES = ['DRAFT', 'ORDERED', 'PARTIAL_RECEIVED', 'COMPLETED', 'CANCELLED'];
+
+// @desc    Create a new Purchase Order (supports both { product, orderedQty } and { productId, qty, cost })
+// @route   POST /api/purchase-orders (and /api/suppliers/purchase-orders)
 exports.createPurchaseOrder = async (req, res) => {
-    try {
-        const { supplierId, items, expectedDelivery } = req.body;
-        // Items sample: [{ product: id, orderedQty: 50 }]
-
-        let totalAmount = 0;
-        const processedItems = [];
-
-        for (const item of items) {
-            const product = await Product.findById(item.product);
-            if (!product) return res.status(404).json({ message: `Product ${item.product} not found.` });
-
-            // Automatically use the product's basePrice for vendor cost
-            const unitCost = product.basePrice;
-            const totalCost = unitCost * item.orderedQty;
-            totalAmount += totalCost;
-
-            processedItems.push({
-                product: product._id,
-                orderedQty: item.orderedQty,
-                unitCost,
-                totalCost
-            });
-        }
-
-        const poNumber = `PO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-        const newPO = await PurchaseOrder.create({
-            poNumber,
-            supplier: supplierId,
-            createdBy: req.user.id,
-            items: processedItems,
-            totalAmount,
-            status: 'DRAFT',
-            expectedDelivery
-        });
-
-        res.status(201).json({ success: true, message: "Purchase Order Draft Created", data: newPO });
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+  try {
+    const { supplierId, items, expectedDelivery } = req.body || {};
+    if (!supplierId || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'supplierId and non-empty items array are required.' });
     }
+
+    const normalizedItems = items.map((item) => ({
+      productId: item.product || item.productId,
+      qty: Number(item.orderedQty ?? item.qty),
+      overrideCost: item.cost !== undefined ? Number(item.cost) : null,
+    }));
+
+    if (normalizedItems.some((i) => !i.productId || !Number.isFinite(i.qty) || i.qty <= 0)) {
+      return res.status(400).json({ success: false, message: 'Each PO item requires a valid product and positive quantity.' });
+    }
+
+    // Single batched query instead of N+1 Product.findById loop
+    const uniqueIds = [...new Set(normalizedItems.map((i) => String(i.productId)))];
+    const products = await Product.find({ _id: { $in: uniqueIds } }).lean();
+    const productMap = new Map(products.map((p) => [String(p._id), p]));
+
+    let totalAmount = 0;
+    const processedItems = [];
+
+    for (const item of normalizedItems) {
+      const product = productMap.get(String(item.productId));
+      if (!product) {
+        return res.status(404).json({ success: false, message: `Product ${item.productId} not found.` });
+      }
+      const unitCost = item.overrideCost !== null && Number.isFinite(item.overrideCost)
+        ? item.overrideCost
+        : product.basePrice;
+      const totalCost = unitCost * item.qty;
+      totalAmount += totalCost;
+
+      processedItems.push({
+        product: product._id,
+        orderedQty: item.qty,
+        unitCost,
+        totalCost,
+      });
+    }
+
+    const poNumber = `PO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const newPO = await PurchaseOrder.create({
+      poNumber,
+      supplier: supplierId,
+      createdBy: req.user._id || req.user.id,
+      items: processedItems,
+      totalAmount,
+      status: 'DRAFT',
+      expectedDelivery,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Purchase Order Draft Created',
+      data: newPO,
+      po: newPO,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
 };
 
 // @desc    Get all POs
 // @route   GET /api/purchase-orders
 exports.getPurchaseOrders = async (req, res) => {
-    try {
-        const pos = await PurchaseOrder.find()
-            .populate('supplier', 'name email contactPerson')
-            .sort({ createdAt: -1 });
-        res.json(pos);
-    } catch (error) {
-        res.status(500).json({ message: error.message });
-    }
+  try {
+    const pos = await PurchaseOrder.find()
+      .populate('supplier', 'name email contactPerson')
+      .populate('createdBy', 'username')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json(pos);
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
 };
 
+// @desc    Get single PO by ID
+// @route   GET /api/purchase-orders/:id
+exports.getPurchaseOrderById = async (req, res) => {
+  try {
+    const po = await PurchaseOrder.findById(req.params.id)
+      .populate('supplier', 'name contactPerson email phone')
+      .populate('items.product', 'name sku productCode')
+      .lean();
+    if (!po) return res.status(404).json({ success: false, message: 'PO not found' });
+    res.json(po);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// @desc    Update PO status
+// @route   PUT /api/purchase-orders/:id/status
+exports.updatePurchaseOrderStatus = async (req, res) => {
+  try {
+    const { status } = req.body || {};
+    if (!ALLOWED_PO_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid PO status: ${status}` });
+    }
+    const po = await PurchaseOrder.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      { new: true, runValidators: true }
+    );
+    if (!po) return res.status(404).json({ success: false, message: 'PO not found' });
+    res.json({ success: true, po });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// @desc    Receive full Purchase Order atomically (bulkWrite + InventoryTransaction.insertMany)
+// @route   PUT /api/purchase-orders/:id/receive
 exports.receivePurchaseOrder = async (req, res) => {
   try {
-    const po = await PurchaseOrder.findById(req.params.id);
-    if (!po) return res.status(404).json({ message: 'PO not found' });
-    if (po.status === 'RECEIVED') return res.status(400).json({ message: 'PO already received' });
-    // Update each product stock
-    for (const item of po.items) {
-      await Product.findByIdAndUpdate(item.product, {
-        $inc: { 'inventory.stockCount': item.orderedQty }
-      });
-    }
-    po.status = 'RECEIVED';
-    po.receivedDate = new Date();
-    await po.save();
-    // Create inventory transaction logs
-    const InventoryTransaction = require('../models/InventoryTransaction');
-    for (const item of po.items) {
-      await InventoryTransaction.create({
+    const result = await runInTransaction(async (session) => {
+      const po = await PurchaseOrder.findById(req.params.id).session(session || null);
+      if (!po) {
+        const err = new Error('PO not found');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (po.status === 'COMPLETED') {
+        const err = new Error('PO already received');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const productBulkOps = po.items.map((item) => ({
+        updateOne: {
+          filter: { _id: item.product },
+          update: { $inc: { 'inventory.stockCount': item.orderedQty } },
+        },
+      }));
+
+      if (productBulkOps.length > 0) {
+        await Product.bulkWrite(productBulkOps, withSession(session));
+      }
+
+      po.status = 'COMPLETED';
+      po.receivedDate = new Date();
+      await po.save(withSession(session));
+
+      const txDocs = po.items.map((item) => ({
         productId: item.product,
-        user: req.user._id,
-        type: 'Stock In',
+        user: req.user._id || req.user.id,
+        type: 'INWARD',
         quantity: item.orderedQty,
-        reason: `Received PO: ${po.poNumber}`
-      });
-    }
-    res.json({ success: true, message: 'Purchase Order received and stock updated', data: po });
+        reason: `Received PO: ${po.poNumber}`,
+        referenceId: po._id.toString(),
+      }));
+
+      if (txDocs.length > 0) {
+        await InventoryTransaction.insertMany(txDocs, withSession(session));
+      }
+
+      await AuditLog.create(
+        [
+          {
+            action: 'PO_RECEIVED',
+            performedBy: req.user._id || req.user.id,
+            targetId: po._id.toString(),
+            details: { poNumber: po.poNumber, itemCount: po.items.length, totalAmount: po.totalAmount },
+            ipAddress: req.ip,
+          },
+        ],
+        withSession(session)
+      );
+
+      return po;
+    });
+
+    res.json({ success: true, message: 'Purchase Order received and stock updated', data: result });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+// @desc    Receive itemized stock inward batch with optional cost/MRP price updates
+// @route   POST /api/purchase-orders/receive (and /api/suppliers/purchase-orders/receive)
+exports.receiveStockBatch = async (req, res) => {
+  const { poId, receivedItems } = req.body || {};
+  if (!poId || !Array.isArray(receivedItems) || receivedItems.length === 0) {
+    return res.status(400).json({ success: false, message: 'poId and non-empty receivedItems are required.' });
+  }
+
+  try {
+    await runInTransaction(async (session) => {
+      const po = await PurchaseOrder.findById(poId).session(session || null);
+      if (!po) {
+        const err = new Error('PO Not Found');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (po.status === 'COMPLETED') {
+        const err = new Error('PO already received');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const productBulkOps = [];
+      const txDocs = [];
+
+      for (const item of receivedItems) {
+        const qty = Number(item.qty);
+        if (!item.productId || !Number.isFinite(qty) || qty <= 0) continue;
+
+        const update = { $inc: { 'inventory.stockCount': qty } };
+        const setFields = {};
+        if (item.newCost !== undefined && Number.isFinite(Number(item.newCost))) {
+          setFields.basePrice = Number(item.newCost);
+        }
+        if (item.newSellingPrice !== undefined && Number.isFinite(Number(item.newSellingPrice))) {
+          setFields.mrp = Number(item.newSellingPrice);
+        }
+        if (Object.keys(setFields).length > 0) {
+          update.$set = setFields;
+        }
+
+        productBulkOps.push({
+          updateOne: { filter: { _id: item.productId }, update },
+        });
+
+        txDocs.push({
+          productId: item.productId,
+          user: req.user._id || req.user.id,
+          type: 'INWARD',
+          quantity: qty,
+          reason: `PO Received: ${po.poNumber}`,
+          referenceId: po._id.toString(),
+        });
+      }
+
+      if (productBulkOps.length > 0) {
+        await Product.bulkWrite(productBulkOps, withSession(session));
+      }
+      if (txDocs.length > 0) {
+        await InventoryTransaction.insertMany(txDocs, withSession(session));
+      }
+
+      po.status = 'COMPLETED';
+      po.receivedDate = new Date();
+      await po.save(withSession(session));
+    });
+
+    res.json({ success: true, message: 'Stock Inward Successful. Prices Updated.' });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };

@@ -42,7 +42,7 @@ const SalesmanHome = () => {
         } else {
           setStats({ orders: 0, collected: 0, loading: false });
         }
-      } catch (err) {
+      } catch {
         setStats({ orders: 0, collected: 0, loading: false });
       }
 
@@ -50,7 +50,9 @@ const SalesmanHome = () => {
         const delRes = await api.get('/deliveries');
         const count = Array.isArray(delRes.data) ? delRes.data.filter(d => d.status === 'Pending').length : 0;
         setPendingDeliveries(count);
-      } catch (err) {}
+      } catch {
+        setPendingDeliveries(0);
+      }
     };
     fetchStats();
   }, []);
@@ -181,10 +183,17 @@ const SalesmanHome = () => {
                 <p className="text-sm font-bold text-gray-600">{stats.orders} orders placed today</p>
                 <button onClick={() => navigate('/retailers')} className="text-xs text-blue-600 font-bold">See All Shops →</button>
               </div>
-              <div className="text-center py-6 text-gray-400">
-                <Store size={32} className="mx-auto mb-2 opacity-40" />
-                <p className="text-sm font-bold">GPS Beat Planning</p>
-                <p className="text-xs">Coming soon - Beat route optimization</p>
+              <div className="text-center py-5 text-slate-600">
+                <Store size={32} className="mx-auto mb-2 text-blue-500" />
+                <p className="text-sm font-bold text-slate-800">Geofenced Beat & Route Planner</p>
+                <p className="text-xs text-slate-500 mt-0.5">Optimize stops by GPS and verify shop check-ins within 200m</p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/beats')}
+                  className="mt-3 px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition"
+                >
+                  Open Today&apos;s Beat Plan →
+                </button>
               </div>
             </div>
           )}

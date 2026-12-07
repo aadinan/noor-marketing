@@ -1,10 +1,16 @@
 {
-  "dependencies": {
-    "mongodb": "^7.0.0"
-  },
-  "devDependencies": {
-    "autoprefixer": "^10.4.23",
-    "postcss": "^8.5.6",
-    "tailwindcss": "^4.1.18"
+  "name": "noor-marketing-erp",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "build:frontend": "npm run build --workspace=frontend",
+    "build": "npm run build --workspace=frontend",
+    "lint": "npm run lint --workspace=frontend",
+    "dev": "npm run build:frontend && node backend/server.js",
+    "start": "node backend/server.js"
   }
 }

@@ -31,39 +31,45 @@ const NewOrder = () => {
   const [pinMessage, setPinMessage] = useState('');
   const [searchParams] = useSearchParams();
 
-  const loadData = async () => {
-    setProductsLoading(true);
-    setProductsError(false);
-    try {
-      const [rRes, pRes] = await Promise.all([
-        api.get('/retailers'),
-        api.get('/products')
-      ]);
-
-      const retailersData = Array.isArray(rRes.data) ? rRes.data : (rRes.data.data || []);
-      const productsData = Array.isArray(pRes.data) ? pRes.data : (pRes.data.products || pRes.data.data || []);
-
-      setRetailers(retailersData);
-      setProducts(productsData);
-
-      // Pre-select retailer from URL query param
-      const preSelected = searchParams.get('retailer');
-      if (preSelected) setSelectedRetailer(preSelected);
-
-    } catch (err) {
-      console.error("Data Load Error:", err);
-      if (err.response?.status === 504 || err.code === 'ECONNABORTED' || !err.response) {
-        setProductsError(true);
-      }
-      toast.error("Failed to load shop/product data");
-    } finally {
-      setProductsLoading(false);
-    }
-  };
+  const [reloadKey, setReloadKey] = useState(0);
+  const preSelectedRetailer = searchParams.get('retailer');
 
   useEffect(() => {
-    loadData();
-  }, []);
+    let active = true;
+    const fetchInitialData = async () => {
+      setProductsLoading(true);
+      setProductsError(false);
+      try {
+        const [rRes, pRes] = await Promise.all([
+          api.get('/retailers'),
+          api.get('/products')
+        ]);
+
+        if (!active) return;
+        const retailersData = Array.isArray(rRes.data) ? rRes.data : (rRes.data.data || []);
+        const productsData = Array.isArray(pRes.data) ? pRes.data : (pRes.data.products || pRes.data.data || []);
+
+        setRetailers(retailersData);
+        setProducts(productsData);
+
+        if (preSelectedRetailer) setSelectedRetailer(preSelectedRetailer);
+      } catch (err) {
+        if (!active) return;
+        console.error("Data Load Error:", err);
+        if (err.response?.status === 504 || err.code === 'ECONNABORTED' || !err.response) {
+          setProductsError(true);
+        }
+        toast.error("Failed to load shop/product data");
+      } finally {
+        if (active) setProductsLoading(false);
+      }
+    };
+
+    fetchInitialData();
+    return () => { active = false; };
+  }, [reloadKey, preSelectedRetailer]);
+
+  const loadData = () => setReloadKey((k) => k + 1);
 
   const addToCart = (product) => {
     const existing = cart.find(item => item.product === product._id);
@@ -176,7 +182,7 @@ const NewOrder = () => {
     toast.error("Order Cancelled by User");
   };
 
-  const { gross, discount, net } = calculateTotal();
+  const { discount, net } = calculateTotal();
 
   return (
     <div className="min-h-screen bg-gray-50 p-4 pb-32">

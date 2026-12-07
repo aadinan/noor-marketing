@@ -14,20 +14,27 @@ const DeliveryList = () => {
   const [processing, setProcessing] = useState(false);
 
   useEffect(() => {
-    fetchDeliveries();
+    let active = true;
+    const loadDeliveries = async () => {
+      try {
+        setLoading(true);
+        const { data } = await api.get('/deliveries?status=PENDING,OUT_FOR_DELIVERY');
+        if (active) {
+          setDeliveries(data.deliveries || data || []);
+        }
+      } catch {
+        if (active) {
+          toast.error('Failed to load deliveries');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+    loadDeliveries();
+    return () => { active = false; };
   }, []);
-
-  const fetchDeliveries = async () => {
-    try {
-      setLoading(true);
-      const { data } = await api.get('/deliveries?status=PENDING,OUT_FOR_DELIVERY');
-      setDeliveries(data.deliveries || data || []);
-    } catch (error) {
-      toast.error('Failed to load deliveries');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleMarkDelivered = async (id) => {
     if (!paymentCollected && paymentMode !== 'Credit') {
@@ -45,11 +52,11 @@ const DeliveryList = () => {
       toast.success('Delivery marked as completed');
       
       // Optimistic UI update
-      setDeliveries(deliveries.filter(d => d._id !== id || d.id !== id));
+      setDeliveries((prev) => prev.filter(d => (d._id || d.id) !== id));
       setActiveDeliveryId(null);
       setPaymentMode('Cash');
       setPaymentCollected('');
-    } catch (error) {
+    } catch {
       toast.error('Failed to update delivery');
     } finally {
       setProcessing(false);

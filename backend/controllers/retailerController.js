@@ -1,5 +1,6 @@
 // backend/controllers/retailerController.js
 const Retailer = require('../models/Retailer');
+const { getSafeStringParam, escapeRegex } = require('../utils/sanitizeQuery');
 
 // @desc    Register a new Retailer (Shop)
 // @route   POST /api/retailers
@@ -105,16 +106,17 @@ exports.createRetailerQuick = async (req, res) => {
 // @route   GET /api/retailers
 exports.getRetailers = async (req, res) => {
   try {
-    const { search } = req.query;
+    const search = getSafeStringParam(req, 'search');
     let query = {};
 
     // If search term is provided, filter by Name, Owner, or City
     if (search) {
+      const safePattern = escapeRegex(search);
       query = {
         $or: [
-          { shopName: { $regex: search, $options: 'i' } },
-          { ownerName: { $regex: search, $options: 'i' } },
-          { 'address.city': { $regex: search, $options: 'i' } }
+          { shopName: { $regex: safePattern, $options: 'i' } },
+          { ownerName: { $regex: safePattern, $options: 'i' } },
+          { 'address.city': { $regex: safePattern, $options: 'i' } }
         ]
       };
     }
@@ -152,15 +154,46 @@ exports.getRetailerById = async (req, res) => {
 // @route   PUT /api/retailers/:id
 exports.updateRetailer = async (req, res) => {
   try {
+    const STANDARD_FIELDS = [
+      'shopName',
+      'ownerName',
+      'phoneNumber',
+      'gstNumber',
+      'address',
+      'tagName',
+      'gpsLocation',
+      'incentiveStaffName',
+      'incentiveStaffPhone',
+      'incentivePercentage',
+      'incentiveTarget',
+    ];
+    const PRIVILEGED_FIELDS = ['creditLimit', 'isActive', 'assignedSalesman', 'creditFrozen', 'freezeReason'];
+    const isPrivileged = req.user && ['Admin', 'Boss', 'Manager'].includes(req.user.role);
+
+    const allowedKeys = isPrivileged
+      ? [...STANDARD_FIELDS, ...PRIVILEGED_FIELDS]
+      : STANDARD_FIELDS;
+
+    const updates = {};
+    for (const key of allowedKeys) {
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, key)) {
+        updates[key] = req.body[key];
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, message: 'No permitted fields provided for update' });
+    }
+
     const retailer = await Retailer.findByIdAndUpdate(
       req.params.id,
-      req.body,
-      { new: true, runValidators: false }
+      { $set: updates },
+      { new: true, runValidators: true }
     );
     if (!retailer) return res.status(404).json({ message: 'Retailer not found' });
     res.json({ success: true, data: retailer });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.name === 'ValidationError' ? 422 : 500).json({ message: err.message });
   }
 };
 

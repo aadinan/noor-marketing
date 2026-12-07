@@ -51,6 +51,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
     }
 
     final record = {
+      'clientSyncId': DatabaseHelper.generateUuid(),
       'retailerId': widget.retailerId,
       'amount': amt,
       'mode': _mode,

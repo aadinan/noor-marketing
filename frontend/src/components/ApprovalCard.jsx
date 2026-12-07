@@ -8,7 +8,7 @@ const ApprovalCard = ({ order, onRefresh }) => {
             await api.put(`/orders/${order._id}/approve-credit`);
             toast.success("Order Cleared!");
             if (onRefresh) onRefresh(); // Refresh the list
-        } catch (err) {
+        } catch {
             toast.error("Approval failed");
         }
     };
@@ -18,7 +18,7 @@ const ApprovalCard = ({ order, onRefresh }) => {
             await api.put(`/orders/${order._id}/approve-credit`, { action: 'reject' });
             toast.info('Credit request rejected');
             if (onRefresh) onRefresh();
-        } catch (err) {
+        } catch {
             toast.error('Failed to reject');
         }
     };

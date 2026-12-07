@@ -7,13 +7,14 @@
 // flutter_secure_storage for Android Keystore / iOS Keychain backed storage.
 
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_config.dart';
+import 'secure_token_store.dart';
 
 class AuthService extends ChangeNotifier {
-  static const String baseUrl = 'http://10.0.2.2:5000/api'; // Android Emulator
+  static String get baseUrl => AppConfig.apiBaseUrl;
+  final SecureTokenStore _tokenStore = SecureTokenStore.instance;
 
   bool _isAuthenticated = false;
   bool _isLoading = false;
@@ -31,40 +32,18 @@ class AuthService extends ChangeNotifier {
     checkAuth();
   }
 
-  // --- Token file helpers ---
-
-  Future<File> _tokenFile() async {
-    final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/.noor_token');
-  }
+  // --- Token store helpers ---
 
   Future<void> _saveSession(String token, String role, String name) async {
-    final file = await _tokenFile();
-    final payload = jsonEncode({'token': token, 'role': role, 'name': name});
-    await file.writeAsString(payload);
+    await _tokenStore.writeSession(token: token, role: role, name: name);
   }
 
   Future<Map<String, String>?> _loadSession() async {
-    try {
-      final file = await _tokenFile();
-      if (!await file.exists()) return null;
-      final raw = await file.readAsString();
-      final Map<String, dynamic> data = jsonDecode(raw);
-      return {
-        'token': data['token'] as String,
-        'role': data['role'] as String,
-        'name': data['name'] as String,
-      };
-    } catch (_) {
-      return null;
-    }
+    return _tokenStore.readSession();
   }
 
   Future<void> _deleteSession() async {
-    try {
-      final file = await _tokenFile();
-      if (await file.exists()) await file.delete();
-    } catch (_) {}
+    await _tokenStore.clearSession();
   }
 
   // --- Public methods ---

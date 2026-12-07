@@ -4,10 +4,21 @@ import { toast } from 'react-toastify';
 import { Building2, Plus, CheckCircle, XCircle, ArrowLeft, FileText, Truck } from 'lucide-react';
 import api from '../api/axios';
 
+const getStoredRole = () => {
+  const storedUser = localStorage.getItem('user');
+  if (!storedUser) return 'Salesman';
+  try {
+    const parsed = JSON.parse(storedUser);
+    return parsed?.role || 'Salesman';
+  } catch {
+    return 'Salesman';
+  }
+};
+
 const ProjectSalesPage = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('list'); // 'list' or 'new'
-  const [role, setRole] = useState('Salesman');
+  const [role] = useState(getStoredRole);
   
   // List State
   const [projects, setProjects] = useState([]);
@@ -15,6 +26,7 @@ const ProjectSalesPage = () => {
   const [filterStatus, setFilterStatus] = useState('All');
   const [rejectId, setRejectId] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -30,32 +42,30 @@ const ProjectSalesPage = () => {
   });
 
   useEffect(() => {
-    const storedUser = localStorage.getItem('user');
-    if (storedUser) {
+    let active = true;
+    const loadProjects = async () => {
       try {
-        const parsed = JSON.parse(storedUser);
-        if (parsed.role) setRole(parsed.role);
-      } catch (e) {}
-    }
-    fetchProjects();
-  }, []);
+        setLoading(true);
+        const { data } = await api.get('/project-orders');
+        if (active) {
+          setProjects(data.projects || data || []);
+        }
+      } catch {
+        if (active) {
+          toast.error('Failed to load project orders');
+          setProjects([]);
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+    loadProjects();
+    return () => { active = false; };
+  }, [reloadKey]);
 
-  const fetchProjects = async () => {
-    try {
-      setLoading(true);
-      const { data } = await api.get('/project-orders');
-      setProjects(data.projects || data || []);
-    } catch (error) {
-      // Fallback for UI building
-      setProjects([
-        { _id: '1', projectName: 'Skyline Towers', clientName: 'ABC Construction', estimatedValue: 125000, status: 'PENDING_REVIEW', date: '2023-10-25' },
-        { _id: '2', projectName: 'Villa 45 Renovation', clientName: 'Mr. Sharma', estimatedValue: 45000, status: 'APPROVED', date: '2023-10-20' },
-        { _id: '3', projectName: 'City Mall Tiles', clientName: 'XYZ Decorators', estimatedValue: 200000, status: 'REJECTED', date: '2023-10-15', rejectReason: 'Value too high for this client' }
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fetchProjects = () => setReloadKey((k) => k + 1);
 
   const handleAddItem = () => {
     setFormData({
@@ -97,7 +107,7 @@ const ProjectSalesPage = () => {
       });
       setActiveTab('list');
       fetchProjects();
-    } catch (error) {
+    } catch {
       toast.error('Failed to create project');
     }
   };
@@ -107,7 +117,7 @@ const ProjectSalesPage = () => {
       await api.put(`/project-orders/${id}/approve`);
       toast.success('Project approved');
       fetchProjects();
-    } catch (error) {
+    } catch {
       toast.error('Approval failed');
     }
   };
@@ -123,12 +133,12 @@ const ProjectSalesPage = () => {
       setRejectId(null);
       setRejectReason('');
       fetchProjects();
-    } catch (error) {
+    } catch {
       toast.error('Rejection failed');
     }
   };
 
-  const isManagement = role === 'Manager' || role === 'Boss';
+  const isManagement = role === 'Manager' || role === 'Boss' || role === 'Admin';
   
   const filteredProjects = projects.filter(p => 
     filterStatus === 'All' ? true : p.status === filterStatus

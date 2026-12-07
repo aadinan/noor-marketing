@@ -63,9 +63,14 @@ const OrderSchema = new mongoose.Schema({
     // Specific instructions
     instructions: { type: String } // "Gate is locked, call before entering"
   },
-  
-  
+  // --- OFFLINE SYNC IDEMPOTENCY ---
+  clientSyncId: { type: String, trim: true },
 
 }, { timestamps: true });
+
+OrderSchema.index({ clientSyncId: 1 }, { unique: true, sparse: true });
+OrderSchema.index({ retailer: 1, status: 1, createdAt: -1 });
+OrderSchema.index({ salesman: 1, createdAt: -1 });
+OrderSchema.index({ status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Order', OrderSchema);

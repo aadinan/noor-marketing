@@ -44,7 +44,10 @@ class _DeliveryListScreenState extends State<DeliveryListScreen> {
       _pendingDeliveries.removeWhere((o) => o['_id'] == orderId);
     });
     try {
-       await _apiService.putRequest('/orders/$orderId/status', {'status': 'Delivered'});
+       final res = await _apiService.patchRequest('/orders/$orderId/status', {'status': 'Delivered'});
+       if (res.statusCode < 200 || res.statusCode >= 300) {
+         throw Exception('Status update failed (${res.statusCode})');
+       }
        if (!mounted) return;
        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Delivered successfully!")));
     } catch (e) {

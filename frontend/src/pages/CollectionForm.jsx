@@ -4,7 +4,6 @@ import { toast } from 'react-toastify';
 import {
   Store,
   User,
-  Banknote,
   WifiOff,
   CheckCircle,
   AlertTriangle,
@@ -12,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import AddShopModal from '../components/AddShopModal';
+import { enqueueOfflineCollection, generateClientSyncId } from '../utils/offlineSync';
 
 const CollectionForm = () => {
   const navigate = useNavigate();
@@ -31,28 +31,30 @@ const CollectionForm = () => {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
 
   useEffect(() => {
-    // Listen for network changes
-    window.addEventListener('online', () => setIsOnline(true));
-    window.addEventListener('offline', () => setIsOnline(false));
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
-    // Load Shops
     const loadShops = async () => {
       try {
         const res = await api.get('/retailers');
-        // ✅ FIX: Check if res.data is an array. If it's an object, target the array inside it.
         const retailerData = Array.isArray(res.data) ? res.data : (res.data.data || []);
         setRetailers(retailerData);
 
-        // Pre-select retailer from URL query param
         const preSelected = searchParams.get('retailer');
         if (preSelected) setSelectedId(preSelected);
-      } catch (err) {
-        console.error("Using offline cache if available");
-        setRetailers([]); // Fallback to empty array to prevent crash
+      } catch {
+        setRetailers([]);
       }
     };
     loadShops();
-  }, []);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [searchParams]);
 
   const handleDiscountPercentChange = (e) => {
     setDiscountPercent(e.target.value);
@@ -76,7 +78,9 @@ const CollectionForm = () => {
 
     const calculatedDiscount = calculateDiscount();
 
+    const clientSyncId = generateClientSyncId();
     const payload = {
+      clientSyncId,
       clientType,
       clientId: selectedId,
       amount: parseFloat(amount),
@@ -88,16 +92,15 @@ const CollectionForm = () => {
 
     // LOGIC NODE: NetCheck
     if (!isOnline) {
-      // Node: SQLite (Simulation using LocalStorage)
-      const offlineQueue = JSON.parse(localStorage.getItem('offlineCollections') || "[]");
-      offlineQueue.push(payload);
-      localStorage.setItem('offlineCollections', JSON.stringify(offlineQueue));
+      enqueueOfflineCollection(payload);
       toast.warning("Saved Offline! Will sync when internet returns.");
       resetForm();
     } else {
       // Node: SyncAPI
       try {
-        const res = await api.post('/collections', payload);
+        const res = await api.post('/collections', payload, {
+          headers: { 'Idempotency-Key': clientSyncId },
+        });
 
         // Node: CheckLimit & RemoteAppr Alerts
         if (res.data.message && res.data.message.includes("Approval")) {
@@ -107,22 +110,20 @@ const CollectionForm = () => {
         }
 
         const shop = retailers.find(r => r._id === selectedId);
-        
-        // Share WhatsApp
         const dateStr = new Date().toLocaleDateString();
-        const msg = `Receipt from Noor Marketing%0A-------------------%0AShop: ${shop?.shopName}%0AAmount Received: ₹${amount}%0AMode: ${mode}%0ADate: ${dateStr}%0AThank you for your payment!`;
-        const confirmShare = window.confirm("Collection saved! Open WhatsApp to share receipt?");
-        if (confirmShare) {
-            window.open(`https://wa.me/?text=${msg}`, '_blank');
+        const receiptText = `Receipt from Noor Marketing\n-------------------\nShop: ${shop?.shopName || 'Client'}\nAmount Received: ₹${amount}\nMode: ${mode}\nDate: ${dateStr}\nThank you for your payment!`;
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(receiptText).catch(() => {});
+          toast.info('Receipt text copied to clipboard for WhatsApp sharing.');
         }
 
         resetForm();
-        
+
         const user = JSON.parse(localStorage.getItem('user') || '{}');
         const role = user.role || 'Salesman';
         const ROLE_HOME = { Boss: '/boss', Admin: '/admin', Manager: '/manager', Salesman: '/sales', Warehouse: '/warehouse' };
         navigate(ROLE_HOME[role] || '/');
-      } catch (err) {
+      } catch {
         toast.error("Transaction Failed");
       }
     }

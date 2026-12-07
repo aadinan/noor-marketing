@@ -134,6 +134,7 @@ class _CartScreenState extends State<CartScreen> {
           : jsonEncode(_cart);
 
       final orderData = {
+        'clientSyncId': DatabaseHelper.generateUuid(),
         'retailerId': widget.retailer['id'] ?? widget.retailer['_id'],
         'itemsJson': itemsPayload,
         'totalValue': _cartTotal,

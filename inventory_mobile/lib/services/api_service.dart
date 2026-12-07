@@ -4,25 +4,17 @@
 // flutter_secure_storage removed — see auth_service.dart for full explanation.
 
 import 'dart:convert';
-import 'dart:io';
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
+import '../config/app_config.dart';
+import 'secure_token_store.dart';
 
 class ApiService {
-  static const String baseUrl = 'http://10.0.2.2:5000/api'; // Android Emulator
+  static String get baseUrl => AppConfig.apiBaseUrl;
   final http.Client _client = http.Client();
+  final SecureTokenStore _tokenStore = SecureTokenStore.instance;
 
   Future<String?> _readToken() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/.noor_token');
-      if (!await file.exists()) return null;
-      final raw = await file.readAsString();
-      final data = jsonDecode(raw) as Map<String, dynamic>;
-      return data['token'] as String?;
-    } catch (_) {
-      return null;
-    }
+    return _tokenStore.readToken();
   }
 
   Future<Map<String, String>> _getHeaders() async {

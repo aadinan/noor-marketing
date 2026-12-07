@@ -1,11 +1,48 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../utils/jwtSecret');
+
+// Offline fallback users matching README.md seeded accounts (non-production only when MongoDB is disconnected)
+const OFFLINE_DEMO_USERS = [
+  { _id: '000000000000000000000001', username: 'Boss Ish', role: 'Boss' },
+  { _id: '000000000000000000000002', username: 'Admin Tech', role: 'Admin' },
+  { _id: '000000000000000000000003', username: 'Manager Khan', role: 'Manager' },
+  { _id: '000000000000000000000004', username: 'sale', role: 'Salesman' },
+  { _id: '000000000000000000000005', username: 'Salesman B', role: 'Salesman' },
+  { _id: '000000000000000000000006', username: 'wh', role: 'Warehouse' },
+];
 
 exports.login = async (req, res) => {
-  const { username, password } = req.body;
+  const { username, password } = req.body || {};
+
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    return res.status(400).json({ message: 'Username and password are required' });
+  }
+
+  if (mongoose.connection.readyState !== 1) {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ message: 'Service temporarily unavailable (database offline)' });
+    }
+    const demoUser = OFFLINE_DEMO_USERS.find((u) => u.username === username);
+    if (demoUser && password === 'pass123') {
+      const token = jwt.sign(
+        { id: demoUser._id, role: demoUser.role, username: demoUser.username },
+        getJwtSecret(),
+        { expiresIn: '30d' }
+      );
+      return res.json({
+        _id: demoUser._id,
+        username: demoUser.username,
+        role: demoUser.role,
+        token,
+      });
+    }
+    return res.status(401).json({ message: 'Invalid credentials' });
+  }
 
   try {
-    const user = await User.findOne({ username });
+    const user = await User.findOne({ username: username.trim() });
 
     if (!user) {
       return res.status(401).json({ message: 'Invalid credentials' });
@@ -16,7 +53,7 @@ exports.login = async (req, res) => {
     if (isMatch) {
       const token = jwt.sign(
         { id: user._id, role: user.role },
-        process.env.JWT_SECRET,
+        getJwtSecret(),
         { expiresIn: '30d' }
       );
 
@@ -35,6 +72,12 @@ exports.login = async (req, res) => {
 };
 
 exports.getProfile = async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ message: 'Service temporarily unavailable (database offline)' });
+    }
+    return res.json(req.user || {});
+  }
   try {
     const user = await User.findById(req.user.id).select('-password');
     if (!user) return res.status(404).json({ message: 'User not found' });

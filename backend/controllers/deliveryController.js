@@ -37,20 +37,30 @@ exports.markDelivered = async (req, res) => {
       await order.save();
     }
     
-    if (delivery.paymentCollected > 0) {
+    if (delivery.paymentCollected > 0 && delivery.paymentMode !== 'Credit') {
       await Retailer.findByIdAndUpdate(delivery.retailer, {
         $inc: { outstandingBalance: -delivery.paymentCollected }
       });
-      
-      // Could also create a Payment record here if the system has it.
+
+      const methodMap = {
+        Cash: 'CASH',
+        UPI: 'UPI',
+        Cheque: 'CHEQUE',
+        NEFT: 'NEFT',
+        'Bank Transfer': 'NEFT',
+      };
+      const normalizedMethod = methodMap[delivery.paymentMode] || String(delivery.paymentMode || 'CASH').toUpperCase();
+      const validMethods = ['CASH', 'CHEQUE', 'UPI', 'NEFT'];
+
       const Payment = require('../models/Payment');
-      if (Payment) {
+      if (Payment && validMethods.includes(normalizedMethod)) {
         await Payment.create({
           retailer: delivery.retailer,
           collectedBy: req.user._id,
           amount: delivery.paymentCollected,
-          mode: delivery.paymentMode,
-          referenceNotes: `Delivery ${delivery._id}`
+          method: normalizedMethod,
+          orderId: delivery.order,
+          notes: `Delivery ${delivery._id}`
         });
       }
     }

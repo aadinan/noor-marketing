@@ -7,6 +7,7 @@ const EODReport = () => {
   // ✅ 1. Hooks MUST be inside the function
   const [reportData, setReportData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [reportRefTimestamp] = useState(() => Date.now());
 
   // Get user data from local storage
   const user = JSON.parse(localStorage.getItem('user')) || { username: 'Salesman', _id: '000' };
@@ -109,7 +110,7 @@ const EODReport = () => {
           <span>₹{grandTotal}</span>
         </div>
         <p className="text-[10px] text-center text-gray-400 mt-4 font-mono">
-          REF: {user._id}-{Date.now()}
+          REF: {user._id}-{reportRefTimestamp}
         </p>
       </div>
     </div>

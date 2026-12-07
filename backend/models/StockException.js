@@ -18,7 +18,11 @@ const StockExceptionSchema = new mongoose.Schema({
     },
 
     reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    reviewedAt: { type: Date }
+    reviewedAt: { type: Date },
+    resolutionNotes: { type: String, trim: true, default: '' }
 }, { timestamps: true });
+
+StockExceptionSchema.index({ status: 1, createdAt: -1 });
+StockExceptionSchema.index({ product: 1, createdAt: -1 });
 
 module.exports = mongoose.model('StockException', StockExceptionSchema);

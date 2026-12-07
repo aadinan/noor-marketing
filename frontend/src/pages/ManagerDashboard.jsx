@@ -19,7 +19,7 @@ const ManagerDashboard = () => {
   useEffect(() => {
     api.get('/dashboard/manager').then(res => {
       setCreditRequests(Array.isArray(res.data?.pendingCreditRequests) ? res.data.pendingCreditRequests : []);
-      api.get('/products/reorder-report').then(res2 => setLowStock(Array.isArray(res2.data) ? res2.data : [])).catch(e => console.log('Reorder not ready'));
+      api.get('/products/reorder-report').then(res2 => setLowStock(Array.isArray(res2.data) ? res2.data : [])).catch(() => {});
     }).catch(err => {
       console.error('Manager dashboard error:', err);
       setCreditRequests([]);
@@ -71,7 +71,7 @@ const ManagerDashboard = () => {
       await api.put(`/orders/${id}/approve-credit`, { action: 'approve' });
       toast.success('Order Credit Approved');
       setPendingCreditOrders(pendingCreditOrders.filter(o => o._id !== id));
-    } catch (err) {
+    } catch {
       toast.error('Failed to approve credit');
     }
   };
@@ -81,7 +81,7 @@ const ManagerDashboard = () => {
       await api.put(`/project-orders/${id}/approve`);
       toast.success('Project Order Approved');
       setPendingProjectOrders(pendingProjectOrders.filter(o => o._id !== id));
-    } catch (err) {
+    } catch {
       toast.error('Failed to approve');
     }
   };
@@ -91,7 +91,7 @@ const ManagerDashboard = () => {
       await api.put(`/project-orders/${id}/reject`);
       toast.info('Project Order Rejected');
       setPendingProjectOrders(pendingProjectOrders.filter(o => o._id !== id));
-    } catch (err) {
+    } catch {
       toast.error('Failed to reject');
     }
   };
@@ -104,18 +104,24 @@ const ManagerDashboard = () => {
         {/* WIDGET D: Quick Links */}
         <div className="mb-8">
           <h2 className="text-lg font-bold text-gray-700 mb-4">Quick Links</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
             <button onClick={() => navigate('/project-orders')} className="p-4 bg-white rounded-xl shadow-sm border border-slate-200 flex items-center justify-center gap-2 hover:bg-gray-50 transition">
               <FolderOpen className="text-blue-600" /> <span className="font-bold text-gray-800">Project Orders</span>
             </button>
+            <button onClick={() => navigate('/credit-aging')} className="p-4 bg-white rounded-xl shadow-sm border border-slate-200 flex items-center justify-center gap-2 hover:bg-gray-50 transition">
+              <AlertTriangle className="text-red-600" /> <span className="font-bold text-gray-800">Credit Aging</span>
+            </button>
             <button onClick={() => navigate('/incentives')} className="p-4 bg-white rounded-xl shadow-sm border border-slate-200 flex items-center justify-center gap-2 hover:bg-gray-50 transition">
               <IndianRupee className="text-green-600" /> <span className="font-bold text-gray-800">Incentives</span>
+            </button>
+            <button onClick={() => navigate('/suppliers')} className="p-4 bg-white rounded-xl shadow-sm border border-slate-200 flex items-center justify-center gap-2 hover:bg-gray-50 transition">
+              <Package className="text-teal-600" /> <span className="font-bold text-gray-800">Suppliers</span>
             </button>
             <button onClick={() => navigate('/purchase-orders/new')} className="p-4 bg-white rounded-xl shadow-sm border border-slate-200 flex items-center justify-center gap-2 hover:bg-gray-50 transition">
               <Briefcase className="text-purple-600" /> <span className="font-bold text-gray-800">Purchase Orders</span>
             </button>
             <button onClick={() => navigate('/eod-report')} className="p-4 bg-white rounded-xl shadow-sm border border-slate-200 flex items-center justify-center gap-2 hover:bg-gray-50 transition">
-              <FileText className="text-red-600" /> <span className="font-bold text-gray-800">EOD Report</span>
+              <FileText className="text-orange-600" /> <span className="font-bold text-gray-800">EOD Report</span>
             </button>
           </div>
         </div>

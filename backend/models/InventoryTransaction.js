@@ -27,4 +27,7 @@ const InventoryTransactionSchema = new mongoose.Schema({
   referenceId: String, // Order ID or Invoice Number
 }, { timestamps: true });
 
+InventoryTransactionSchema.index({ productId: 1, createdAt: -1 });
+InventoryTransactionSchema.index({ type: 1, createdAt: -1 });
+
 module.exports = mongoose.model('InventoryTransaction', InventoryTransactionSchema);

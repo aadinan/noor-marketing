@@ -1,0 +1,11 @@
+# Noor Marketing ERP — Cursor / AI Agent Rules
+
+- Follow all architectural, security, and verification standards defined in `AGENTS.md`.
+- Always read query params via `backend/utils/sanitizeQuery.js` (`getSanitizedQuery`, `getSafeStringParam`, `getSafeNumberParam`, `escapeRegex`); never mutate Express 5 `req.query`.
+- Enforce `protect` and `authorize(...)` with exact Title Case roles (`Salesman`, `Warehouse`, `Manager`, `Boss`, `Admin`) on all protected routes and UI role checks.
+- Validate all `Order.status` changes with `assertValidOrderTransition` in `backend/utils/orderStateMachine.js`.
+- Gate any offline seeded fallback auth or mock data strictly behind `process.env.NODE_ENV !== 'production'`.
+- Never hardcode secrets or API base URLs; use `getJwtSecret()`, `.env.example`, relative `/api` on web, and `AppConfig.apiBaseUrl` (`http://10.0.2.2:3000/api` default) on mobile.
+- Avoid N+1 DB loops; prefer MongoDB aggregations (`$match`, `$group`, `$facet`) and `bulkWrite`.
+- Never use `window.alert`, `window.confirm`, or `window.open` in the web frontend.
+- Run `npm test --workspace=backend`, `npm run lint`, and `npm run build` after changes.

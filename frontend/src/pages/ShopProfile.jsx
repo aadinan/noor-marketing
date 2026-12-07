@@ -3,12 +3,11 @@ import api from '../api/axios';
 import { useParams, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
-  Store, Phone, MapPin, User, CreditCard, AlertTriangle,
-  TrendingUp, ShoppingBag, IndianRupee, Edit2, ArrowLeft,
-  CheckCircle, XCircle, Lock, Unlock, Package, Clock,
-  RefreshCw, Plus
+  Store, Phone, MapPin, AlertTriangle, ShoppingBag, IndianRupee,
+  Edit2, ArrowLeft, Lock, Unlock, Package, Clock, Plus
 } from 'lucide-react';
 import LoadingSpinner from '../components/LoadingSpinner';
+import ConfirmDialog from '../components/ConfirmDialog';
 
 const ShopProfile = () => {
   const { id } = useParams();
@@ -21,36 +20,39 @@ const ShopProfile = () => {
   const [savingEdit, setSavingEdit] = useState(false);
   const [freezing, setFreezing] = useState(false);
   const [editData, setEditData] = useState({});
+  const [confirmAction, setConfirmAction] = useState(null); // 'freeze' | 'delete' | null
 
-  const user = JSON.parse(localStorage.getItem('user')) || {};
-  const canManage = ['Manager', 'Boss', 'Admin', 'manager', 'boss', 'admin'].includes(user.role);
-
-  const fetchShop = async () => {
-    try {
-      const [shopRes, ordersRes] = await Promise.all([
-        api.get(`/retailers/${id}`),
-        api.get(`/orders?retailer=${id}`).catch(() => ({ data: [] }))
-      ]);
-      setShop(shopRes.data);
-      setEditData({
-        shopName: shopRes.data.shopName,
-        ownerName: shopRes.data.ownerName,
-        phoneNumber: shopRes.data.phoneNumber,
-        creditLimit: shopRes.data.creditLimit,
-        'address.city': shopRes.data.address?.city,
-        'address.line1': shopRes.data.address?.line1
-      });
-      const ordersData = Array.isArray(ordersRes.data) ? ordersRes.data : (ordersRes.data.data || []);
-      setOrders(ordersData);
-    } catch (err) {
-      toast.error('Failed to load shop profile');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const user = JSON.parse(localStorage.getItem('user') || '{}');
+  const canManage = ['Manager', 'Boss', 'Admin'].includes(user.role);
 
   useEffect(() => {
-    fetchShop();
+    let active = true;
+    const loadShop = async () => {
+      try {
+        const [shopRes, ordersRes] = await Promise.all([
+          api.get(`/retailers/${id}`),
+          api.get(`/orders?retailer=${id}`).catch(() => ({ data: [] })),
+        ]);
+        if (!active) return;
+        setShop(shopRes.data);
+        setEditData({
+          shopName: shopRes.data.shopName,
+          ownerName: shopRes.data.ownerName,
+          phoneNumber: shopRes.data.phoneNumber,
+          creditLimit: shopRes.data.creditLimit,
+          'address.city': shopRes.data.address?.city,
+          'address.line1': shopRes.data.address?.line1,
+        });
+        const ordersData = Array.isArray(ordersRes.data) ? ordersRes.data : (ordersRes.data.data || []);
+        setOrders(ordersData);
+      } catch {
+        if (active) toast.error('Failed to load shop profile');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadShop();
+    return () => { active = false; };
   }, [id]);
 
   const handleSaveEdit = async () => {
@@ -63,8 +65,8 @@ const ShopProfile = () => {
         creditLimit: Number(editData.creditLimit),
         address: {
           city: editData['address.city'],
-          line1: editData['address.line1']
-        }
+          line1: editData['address.line1'],
+        },
       };
       const res = await api.put(`/retailers/${id}`, updatePayload);
       setShop(res.data.data);
@@ -77,30 +79,49 @@ const ShopProfile = () => {
     }
   };
 
-  const handleFreezeToggle = async () => {
-    if (!window.confirm(shop.creditFrozen ? 'Unfreeze credit for this shop?' : 'Freeze credit for this shop? They will not be able to place new orders.')) return;
+  const executeFreezeToggle = async () => {
     setFreezing(true);
     try {
       await api.put(`/retailers/${id}/freeze`, {
+        creditFrozen: !shop.creditFrozen,
         freeze: !shop.creditFrozen,
-        reason: shop.creditFrozen ? '' : 'Manual freeze by manager'
+        reason: shop.creditFrozen ? '' : 'Manual freeze by manager',
       });
-      setShop(prev => ({ ...prev, creditFrozen: !prev.creditFrozen }));
+      setShop((prev) => ({ ...prev, creditFrozen: !prev.creditFrozen }));
       toast.success(shop.creditFrozen ? 'Credit unfrozen' : 'Credit frozen');
-    } catch (err) {
+    } catch {
       toast.error('Action failed');
     } finally {
       setFreezing(false);
     }
   };
 
+  const executeDeleteShop = async () => {
+    try {
+      await api.delete(`/retailers/${id}`);
+      toast.success('Shop deleted');
+      navigate('/retailers');
+    } catch {
+      toast.error('Delete failed');
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    const action = confirmAction;
+    setConfirmAction(null);
+    if (action === 'freeze') await executeFreezeToggle();
+    if (action === 'delete') await executeDeleteShop();
+  };
+
   if (loading) return <LoadingSpinner message="Loading shop profile..." />;
-  if (!shop) return (
-    <div className="p-10 text-center">
-      <p className="text-red-500 font-bold">Shop not found</p>
-      <button onClick={() => navigate(-1)} className="mt-4 text-blue-600 font-bold">← Go Back</button>
-    </div>
-  );
+  if (!shop) {
+    return (
+      <div className="p-10 text-center">
+        <p className="text-red-500 font-bold">Shop not found</p>
+        <button onClick={() => navigate(-1)} className="mt-4 text-blue-600 font-bold">← Go Back</button>
+      </div>
+    );
+  }
 
   const outstanding = shop.outstandingBalance || 0;
   const limit = shop.creditLimit || 10000;
@@ -108,7 +129,6 @@ const ShopProfile = () => {
   const isOverLimit = outstanding >= limit;
   const isWarning = ratio >= 0.7;
 
-  // KPIs
   const totalOrderValue = orders.reduce((s, o) => s + (o.netPayable || 0), 0);
   const lastOrder = orders[0];
 
@@ -118,12 +138,11 @@ const ShopProfile = () => {
     Packed: 'bg-purple-100 text-purple-700',
     'Out for Delivery': 'bg-orange-100 text-orange-700',
     Delivered: 'bg-green-100 text-green-700',
-    Cancelled: 'bg-red-100 text-red-600'
+    Cancelled: 'bg-red-100 text-red-600',
   };
 
   return (
     <div className="min-h-screen bg-gray-50 pb-20">
-      {/* Header */}
       <div className="bg-slate-900 text-white px-5 pt-12 pb-6 rounded-b-[32px] shadow-xl mb-4">
         <div className="flex items-center justify-between mb-4">
           <button onClick={() => navigate(-1)} className="p-2 bg-slate-800 rounded-full">
@@ -133,7 +152,7 @@ const ShopProfile = () => {
           <div className="flex gap-2">
             {canManage && (
               <button
-                onClick={handleFreezeToggle}
+                onClick={() => setConfirmAction('freeze')}
                 disabled={freezing}
                 className={`p-2 rounded-full ${shop.creditFrozen ? 'bg-green-600' : 'bg-red-600'}`}
                 title={shop.creditFrozen ? 'Unfreeze Credit' : 'Freeze Credit'}
@@ -151,33 +170,32 @@ const ShopProfile = () => {
           </div>
         </div>
 
-        {/* Shop Identity */}
         {editMode ? (
           <div className="space-y-3">
             <input
               className="w-full bg-slate-800 text-white px-4 py-2 rounded-lg outline-none text-lg font-bold"
               value={editData.shopName || ''}
-              onChange={e => setEditData({ ...editData, shopName: e.target.value })}
+              onChange={(e) => setEditData({ ...editData, shopName: e.target.value })}
               placeholder="Shop Name"
             />
             <input
               className="w-full bg-slate-800 text-white px-4 py-2 rounded-lg outline-none"
               value={editData.ownerName || ''}
-              onChange={e => setEditData({ ...editData, ownerName: e.target.value })}
+              onChange={(e) => setEditData({ ...editData, ownerName: e.target.value })}
               placeholder="Owner Name"
             />
             <div className="grid grid-cols-2 gap-2">
               <input
                 className="bg-slate-800 text-white px-4 py-2 rounded-lg outline-none text-sm"
                 value={editData.phoneNumber || ''}
-                onChange={e => setEditData({ ...editData, phoneNumber: e.target.value })}
+                onChange={(e) => setEditData({ ...editData, phoneNumber: e.target.value })}
                 placeholder="Phone"
               />
               <input
                 type="number"
                 className="bg-slate-800 text-white px-4 py-2 rounded-lg outline-none text-sm"
                 value={editData.creditLimit || ''}
-                onChange={e => setEditData({ ...editData, creditLimit: e.target.value })}
+                onChange={(e) => setEditData({ ...editData, creditLimit: e.target.value })}
                 placeholder="Credit Limit"
               />
             </div>
@@ -222,7 +240,6 @@ const ShopProfile = () => {
       </div>
 
       <div className="px-4 space-y-4">
-        {/* KPI Cards */}
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
             <p className="text-xs text-gray-400 font-bold uppercase mb-1">Outstanding Balance</p>
@@ -252,7 +269,6 @@ const ShopProfile = () => {
           </div>
         </div>
 
-        {/* Credit Bar */}
         <div className={`p-4 rounded-xl border-l-4 ${
           isOverLimit ? 'bg-red-50 border-red-500' :
           isWarning ? 'bg-orange-50 border-orange-400' :
@@ -279,7 +295,6 @@ const ShopProfile = () => {
           )}
         </div>
 
-        {/* Action Buttons */}
         <div className="grid grid-cols-2 gap-3">
           <button
             onClick={() => navigate(`/orders/new?retailer=${id}`)}
@@ -295,7 +310,6 @@ const ShopProfile = () => {
           </button>
         </div>
 
-        {/* Order History */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
           <div className="p-4 border-b border-gray-100 flex justify-between items-center">
             <h3 className="font-black text-slate-800 flex items-center gap-2">
@@ -318,7 +332,7 @@ const ShopProfile = () => {
                 </button>
               </div>
             ) : (
-              orders.slice(0, 10).map(order => (
+              orders.slice(0, 10).map((order) => (
                 <div key={order._id} className="p-4 flex justify-between items-center hover:bg-gray-50 transition">
                   <div>
                     <p className="font-bold text-slate-800 font-mono text-sm">#{order._id?.slice(-6).toUpperCase()}</p>
@@ -336,7 +350,6 @@ const ShopProfile = () => {
           </div>
         </div>
 
-        {/* Shop Details */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
           <h3 className="font-black text-slate-800 mb-3">Shop Details</h3>
           <div className="space-y-2 text-sm">
@@ -367,25 +380,31 @@ const ShopProfile = () => {
           </div>
         </div>
 
-        {/* Delete Shop (Admin only) */}
-        {['Admin', 'admin'].includes(user.role) && (
+        {canManage && (
           <button
-            onClick={async () => {
-              if (!window.confirm('Permanently delete this shop? This cannot be undone.')) return;
-              try {
-                await api.delete(`/retailers/${id}`);
-                toast.success('Shop deleted');
-                navigate('/retailers');
-              } catch (err) {
-                toast.error('Delete failed');
-              }
-            }}
+            onClick={() => setConfirmAction('delete')}
             className="w-full p-3 bg-red-50 text-red-600 rounded-xl font-bold text-sm border border-red-100 hover:bg-red-100 transition"
           >
             🗑 Delete Shop
           </button>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmAction)}
+        title={confirmAction === 'delete' ? 'Delete Shop Permanently' : (shop.creditFrozen ? 'Unfreeze Credit' : 'Freeze Credit')}
+        message={
+          confirmAction === 'delete'
+            ? 'Permanently delete this shop? This cannot be undone.'
+            : shop.creditFrozen
+              ? 'Unfreeze credit for this shop so they can place new orders again?'
+              : 'Freeze credit for this shop? They will not be able to place new orders.'
+        }
+        confirmLabel={confirmAction === 'delete' ? 'Delete Shop' : (shop.creditFrozen ? 'Unfreeze' : 'Freeze Credit')}
+        variant={confirmAction === 'delete' || !shop.creditFrozen ? 'danger' : 'primary'}
+        onConfirm={handleConfirmAction}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 };

@@ -12,9 +12,9 @@ const {
 router.use(protect);
 
 router.get('/', authorize('Admin', 'Boss'), getAllUsers);
+router.get('/audit-logs', authorize('Admin', 'Boss'), getAuditLogs);
 router.post('/', authorize('Admin', 'Boss'), createUser);
 router.put('/:id', authorize('Admin', 'Boss'), updateUser);
 router.delete('/:id', authorize('Admin', 'Boss'), deleteUser);
-router.get('/audit-logs', authorize('Admin', 'Boss'), getAuditLogs);
 
 module.exports = router;

@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../services/auth_service.dart';
 import 'salesman_home.dart';
 import 'warehouse_home.dart';
+import 'manager_dashboard_screen.dart';
+import 'admin_dashboard_screen.dart';
 import 'boss_dashboard.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -16,6 +18,8 @@ class DashboardScreen extends StatelessWidget {
 
     if (role == 'Salesman') return const SalesmanHome();
     if (role == 'Warehouse') return const WarehouseHome();
-    return const BossDashboard(); // Default or Boss role
+    if (role == 'Manager') return const ManagerDashboardScreen();
+    if (role == 'Admin') return const AdminDashboardScreen();
+    return const BossDashboard(); // Boss role or default
   }
 }

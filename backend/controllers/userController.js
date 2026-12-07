@@ -1,6 +1,6 @@
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
-const bcrypt = require('bcryptjs');
+const { computeAuditDiff } = require('../utils/auditDiff');
 
 // --- HELPER: Internal Audit Logger ---
 // We use this internally so we don't repeat code
@@ -70,12 +70,17 @@ exports.updateUser = async (req, res) => {
 
     await user.save();
 
-    // 4. AUDIT LOG: Record the change
+    // 4. AUDIT LOG: Record structured before/after diff
     await logAction(
       'USER_UPDATED',
-      req.user.id,
+      req.user._id || req.user.id,
       user._id,
-      { change: `Role changed from ${oldRole} to ${role || oldRole}` },
+      {
+        username: user.username,
+        before: { role: oldRole },
+        after: { role: user.role, passwordChanged: Boolean(password) },
+        change: `Role changed from ${oldRole} to ${role || oldRole}`
+      },
       req.ip
     );
 
@@ -114,17 +119,30 @@ exports.deleteUser = async (req, res) => {
   }
 };
 
-// @desc    Get Audit Logs (For Admin Dashboard)
-// @route   GET /api/audit-logs
+// @desc    Get Audit Logs with computed field-level diffs (For Admin Dashboard)
+// @route   GET /api/users/audit-logs
 exports.getAuditLogs = async (req, res) => {
   try {
-    const logs = await AuditLog.find()
-      .populate('performedBy', 'username role') // Show who did it
+    const query = req.sanitizedQuery || req.query || {};
+    const filter = {};
+    if (query.action && typeof query.action === 'string' && query.action !== 'ALL') {
+      filter.action = query.action.trim();
+    }
+
+    const limit = Math.min(200, Math.max(1, Number(query.limit) || 100));
+    const logs = await AuditLog.find(filter)
+      .populate('performedBy', 'username role')
       .sort({ createdAt: -1 })
-      .limit(100); // Only show last 100 actions to keep it fast
-      
-    res.json(logs);
-  } catch (err) {
+      .limit(limit)
+      .lean();
+
+    const enriched = logs.map((log) => ({
+      ...log,
+      fieldDiffs: computeAuditDiff(log.details),
+    }));
+
+    res.json(enriched);
+  } catch {
     res.status(500).json({ message: "Failed to fetch logs" });
   }
 };

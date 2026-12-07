@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const { getJwtSecret } = require('../utils/jwtSecret');
 
 const protect = async (req, res, next) => {
   let token;
@@ -11,7 +13,15 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
 
       // 3. Verify the token using your Secret Key
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      const decoded = jwt.verify(token, getJwtSecret());
+
+      if (mongoose.connection.readyState !== 1) {
+        if (process.env.NODE_ENV === 'production') {
+          return res.status(503).json({ message: 'Service temporarily unavailable (database offline)' });
+        }
+        req.user = { _id: decoded.id, id: decoded.id, role: decoded.role, username: decoded.username || 'Demo User' };
+        return next();
+      }
 
       // 4. Find the user and attach it to the request object (excluding password)
       req.user = await User.findById(decoded.id).select('-password');
@@ -22,7 +32,6 @@ const protect = async (req, res, next) => {
 
       return next(); // Pass control to the next function (the controller)
     } catch (error) {
-      console.error(error);
       return res.status(401).json({ message: 'Not authorized, token failed' });
     }
   }

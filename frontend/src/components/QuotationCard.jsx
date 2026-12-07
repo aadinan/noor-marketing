@@ -1,11 +1,9 @@
-// frontend/src/components/QuotationCard.jsx
+import React from 'react';
 import { FileText, ArrowRightCircle, Share2, User, Home, HardHat } from 'lucide-react';
 
 const QuotationCard = ({ quote, onConvert }) => {
-  
-  // Get Display Name based on Type
-  const displayName = quote.retailer ? quote.retailer.shopName : quote.customerInfo.name;
-  const customerPhone = quote.retailer ? quote.retailer.phoneNumber : quote.customerInfo.phone;
+  const displayName = quote.retailer ? quote.retailer.shopName : quote.customerInfo?.name;
+  const customerPhone = quote.retailer ? quote.retailer.phoneNumber : (quote.customerInfo?.phone || '');
   const type = quote.customerInfo?.customerType || 'Retailer';
 
   const getIcon = () => {
@@ -14,18 +12,17 @@ const QuotationCard = ({ quote, onConvert }) => {
     return <Home size={16} className="text-blue-500" />;
   };
 
-  const handleWhatsAppShare = () => {
-    const message = `📄 *QUOTATION: ${quote.quotationNumber}*%0A` +
-                    `--------------------------------%0A` +
-                    `👤 *Client:* ${displayName}%0A` +
-                    `🏷️ *Type:* ${type}%0A%0A` +
-                    `${quote.items.map(i => `• ${i.quantity}x ${i.product.name} @ ₹${i.quotedPrice}`).join('%0A')}%0A` +
-                    `--------------------------------%0A` +
-                    `💰 *Total Estimate: ₹${quote.grandTotal}*%0A` +
-                    `⚠️ _Valid until: ${new Date(quote.validUntil).toLocaleDateString()}_`;
+  const message =
+    `📄 *QUOTATION: ${quote.quotationNumber}*%0A` +
+    `--------------------------------%0A` +
+    `👤 *Client:* ${displayName}%0A` +
+    `🏷️ *Type:* ${type}%0A%0A` +
+    `${(quote.items || []).map((i) => `• ${i.quantity}x ${i.product?.name || 'Item'} @ ₹${i.quotedPrice}`).join('%0A')}%0A` +
+    `--------------------------------%0A` +
+    `💰 *Total Estimate: ₹${quote.grandTotal}*%0A` +
+    `⚠️ _Valid until: ${new Date(quote.validUntil).toLocaleDateString()}_`;
 
-    window.open(`https://wa.me/${customerPhone}?text=${message}`, '_blank');
-  };
+  const whatsappUrl = `https://wa.me/${customerPhone}?text=${message}`;
 
   return (
     <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 mb-4 hover:shadow-md transition-shadow">
@@ -42,7 +39,7 @@ const QuotationCard = ({ quote, onConvert }) => {
           </div>
         </div>
         <div className="text-right">
-          <p className="text-xl font-black text-blue-600">₹{quote.grandTotal.toLocaleString()}</p>
+          <p className="text-xl font-black text-blue-600">₹{quote.grandTotal?.toLocaleString()}</p>
           <span className="text-[10px] text-gray-400 font-bold uppercase">Incl. Taxes</span>
         </div>
       </div>
@@ -50,7 +47,7 @@ const QuotationCard = ({ quote, onConvert }) => {
       <div className="grid grid-cols-2 gap-4 border-t border-b border-gray-50 py-4 mb-4">
         <div className="text-xs">
           <p className="text-gray-400 mb-1">Items</p>
-          <p className="font-bold text-gray-700">{quote.items.length} Products</p>
+          <p className="font-bold text-gray-700">{(quote.items || []).length} Products</p>
         </div>
         <div className="text-xs text-right">
           <p className="text-gray-400 mb-1">Expires On</p>
@@ -59,15 +56,17 @@ const QuotationCard = ({ quote, onConvert }) => {
       </div>
 
       <div className="flex gap-3">
-        <button 
-          onClick={handleWhatsAppShare}
+        <a
+          href={whatsappUrl}
+          target="_blank"
+          rel="noopener noreferrer"
           className="flex-1 bg-[#25D366] text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 active:scale-95 transition"
         >
           <Share2 size={18} /> Send Quote
-        </button>
-        
+        </a>
+
         {quote.status !== 'CONVERTED' && (
-          <button 
+          <button
             onClick={() => onConvert(quote._id)}
             className="flex-1 bg-slate-900 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 active:scale-95 transition"
           >

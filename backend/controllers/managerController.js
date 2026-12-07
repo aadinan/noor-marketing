@@ -1,6 +1,8 @@
 const Order = require('../models/Order');
 const User = require('../models/User');
 const Retailer = require('../models/Retailer');
+const { assertValidOrderTransition } = require('../utils/orderStateMachine');
+const { getSafeNumberParam } = require('../utils/sanitizeQuery');
 
 // @desc    Get all Salesmen performance (Total sales per rep)
 // @route   GET /api/manager/salesmen-performance
@@ -47,19 +49,18 @@ exports.getSalesmenPerformance = async (req, res) => {
 // @access  Private (Admin, Manager, Warehouse)
 exports.updateOrderStatus = async (req, res) => {
   try {
-    const { status } = req.body; // e.g., 'Packed' or 'Out for Delivery'
-    
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true }
-    );
+    const { status } = req.body || {}; // e.g., 'Packed' or 'Out for Delivery'
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
-    if (!order) return res.status(404).json({ message: 'Order not found' });
+    assertValidOrderTransition(order.status, status, req.user?.role);
+
+    order.status = status;
+    await order.save();
 
     res.json({ success: true, message: `Order marked as ${status}`, order });
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 
@@ -87,7 +88,7 @@ exports.reassignRetailer = async (req, res) => {
 // @access  Private (Admin & Manager)
 exports.getDebtReport = async (req, res) => {
   try {
-    const limit = req.query.limit || 10000; // Default: show shops owing > 10,000
+    const limit = getSafeNumberParam(req, 'limit', 10000); // Default: show shops owing > 10,000
 
     const riskyRetailers = await Retailer.find({ 
       outstandingBalance: { $gt: limit } 

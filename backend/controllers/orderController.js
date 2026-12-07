@@ -1,159 +1,331 @@
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Retailer = require('../models/Retailer');
+const InventoryTransaction = require('../models/InventoryTransaction');
+const AuditLog = require('../models/AuditLog');
+const { assertValidOrderTransition } = require('../utils/orderStateMachine');
+const { getSafeStringParam } = require('../utils/sanitizeQuery');
+const { runInTransaction, withSession } = require('../utils/transaction');
+const { evaluateGeofence, isValidCoordinate } = require('../utils/geofence');
+const {
+  buildInvoiceData,
+  formatThermalReceipt,
+  formatWhatsAppInvoiceText,
+} = require('../utils/invoiceGenerator');
+const {
+  buildWhatsAppDeepLink,
+  sendWhatsAppTextMessage,
+} = require('../utils/whatsappClient');
 
 // CONFIG: Fixed Cash Discount % (e.g., 2% for Ready Cash)
 const READY_CASH_DISCOUNT = 2.0;
 
 /**
- * @desc    Approve High-Debt Order (Accessible by Boss OR Manager)
+ * Pure helper: normalizes and aggregates duplicate product lines in an order payload.
+ */
+function aggregateOrderItems(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return [];
+  }
+  const byProduct = new Map();
+  for (const item of rawItems) {
+    const productId = String(item?.product || item?.productId || item?.id || '').trim();
+    const quantity = Number(item?.quantity ?? item?.qty);
+    if (!productId || !Number.isFinite(quantity) || quantity <= 0) {
+      const err = new Error('Each order item must have a valid product ID and positive quantity.');
+      err.statusCode = 400;
+      throw err;
+    }
+    byProduct.set(productId, (byProduct.get(productId) || 0) + quantity);
+  }
+  return Array.from(byProduct.entries()).map(([product, quantity]) => ({ product, quantity }));
+}
+
+function extractClientSyncId(req) {
+  const raw = req.body?.clientSyncId || req.headers?.['idempotency-key'];
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, 128) : null;
+}
+
+/**
+ * @desc    Approve High-Debt Order (Accessible by Boss, Manager, Admin)
  * @route   PUT /api/orders/:id/approve-credit
  */
 exports.approveCreditOrder = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
-
-    if (!order) return res.status(404).json({ message: "Order not found" });
-
-    if (order.status !== 'Pending') {
-      return res.status(400).json({ message: "This order is not waiting for approval." });
-    }
-
-    if (req.user.role !== 'Boss' && req.user.role !== 'Manager') {
-      return res.status(403).json({ message: "You do not have permission to approve credit." });
-    }
-
-    // Decrement stock now that it's approved
-    const productsToUpdate = [];
-    const productIds = order.items.map(item => item.product);
-    const products = await Product.find({ _id: { $in: productIds } });
-
-    for (const item of order.items) {
-      const product = products.find(p => p._id.toString() === item.product.toString());
-      if (!product) {
-        return res.status(400).json({ message: `Product ${item.product} not found.` });
+    const updatedOrder = await runInTransaction(async (session) => {
+      const order = await Order.findById(req.params.id).session(session || null);
+      if (!order) {
+        const err = new Error('Order not found');
+        err.statusCode = 404;
+        throw err;
       }
-      if (product.inventory.stockCount < item.quantity) {
-         return res.status(400).json({ success: false, message: `Insufficient stock for ${product.name}` });
+
+      if (order.status !== 'Pending') {
+        const err = new Error('This order is not waiting for approval.');
+        err.statusCode = 400;
+        throw err;
       }
-      product.inventory.stockCount -= item.quantity;
-      productsToUpdate.push(product);
-    }
-    await Promise.all(productsToUpdate.map(p => p.save()));
 
-    // Approve the Order
-    order.status = 'Processing';
+      assertValidOrderTransition(order.status, 'Processing', req.user?.role);
 
-    await order.save();
+      // Atomic conditional stock deduction per product (prevents negative-stock race conditions)
+      const txDocs = [];
+      for (const item of order.items) {
+        const deducted = await Product.findOneAndUpdate(
+          {
+            _id: item.product,
+            'inventory.stockCount': { $gte: item.quantity },
+          },
+          { $inc: { 'inventory.stockCount': -item.quantity } },
+          withSession(session, { new: true })
+        );
+        if (!deducted) {
+          const err = new Error(`Insufficient stock or product missing for item ${item.product}`);
+          err.statusCode = 400;
+          throw err;
+        }
+        txDocs.push({
+          productId: item.product,
+          user: req.user._id || req.user.id,
+          type: 'OUTWARD',
+          quantity: -item.quantity,
+          reason: 'Credit Order Approved',
+          referenceId: order._id.toString(),
+        });
+      }
 
-    await Retailer.findByIdAndUpdate(order.retailer, {
-      $inc: { outstandingBalance: order.netPayable }
+      order.status = 'Processing';
+      order.approvedBy = req.user._id || req.user.id;
+      await order.save(withSession(session));
+
+      await Retailer.findByIdAndUpdate(
+        order.retailer,
+        { $inc: { outstandingBalance: order.netPayable } },
+        withSession(session)
+      );
+
+      if (txDocs.length > 0) {
+        await InventoryTransaction.insertMany(txDocs, withSession(session));
+      }
+
+      await AuditLog.create(
+        [
+          {
+            action: 'ORDER_CREDIT_APPROVED',
+            performedBy: req.user._id || req.user.id,
+            targetId: order._id.toString(),
+            details: { retailerId: order.retailer, netPayable: order.netPayable },
+            ipAddress: req.ip,
+          },
+        ],
+        withSession(session)
+      );
+
+      return order;
     });
 
     res.json({
       success: true,
-      message: `Order approved by ${req.user.role}. Stock decremented. Sent to Warehouse.`
+      message: `Order approved by ${req.user.role}. Stock decremented. Sent to Warehouse.`,
+      order: updatedOrder,
     });
-
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 
 /**
- * @desc    Create Order with Credit Check & Manager Auth
+ * @desc    Create Order with Credit Check, Atomic Stock Reservation & clientSyncId Idempotency
  * @route   POST /api/orders
  */
 exports.createOrder = async (req, res) => {
+  const clientSyncId = extractClientSyncId(req);
+
   try {
-    const { retailerId, items, deliveryInfo, paymentTerms } = req.body;
-    const retailer = await Retailer.findById(retailerId);
-    if (!retailer) return res.status(404).json({ success: false, message: "Retailer not found." });
-
-    let grossTotal = 0;
-    const orderItems = [];
-
-    const productIds = items.map(item => item.product);
-    const products = await Product.find({ _id: { $in: productIds } });
-
-    if (products.length !== items.length) {
-      return res.status(400).json({ success: false, message: "One or more products not found" });
+    const { retailerId, items, deliveryInfo, paymentTerms } = req.body || {};
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'Order items are required.' });
     }
 
-    for (const item of items) {
-      const product = products.find(p => p._id.toString() === item.product);
+    // Fast-path idempotency check before acquiring locks/sessions
+    if (clientSyncId) {
+      const existingOrder = await Order.findOne({ clientSyncId }).lean();
+      if (existingOrder) {
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          requiresCreditApproval: existingOrder.status === 'Pending',
+          message: 'Order already synced (idempotent replay).',
+          order: existingOrder,
+        });
+      }
+    }
 
-      if (product.inventory.stockCount < item.quantity) {
-        return res.status(400).json({ success: false, message: `Insufficient stock for ${product.name}` });
+    const normalizedItems = aggregateOrderItems(items);
+
+    const { order, isOverLimit } = await runInTransaction(async (session) => {
+      const retailer = await Retailer.findById(retailerId).session(session || null);
+      if (!retailer) {
+        const err = new Error('Retailer not found.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (retailer.creditFrozen) {
+        const err = new Error(
+          `Credit is frozen for ${retailer.shopName}${retailer.freezeReason ? `: ${retailer.freezeReason}` : ''}.`
+        );
+        err.statusCode = 403;
+        throw err;
       }
 
-      const subTotal = product.basePrice * item.quantity;
-      grossTotal += subTotal;
+      const productIds = normalizedItems.map((item) => item.product);
+      const products = await Product.find({ _id: { $in: productIds } }).session(session || null);
+      const productMap = new Map(products.map((p) => [String(p._id), p]));
 
-      orderItems.push({
-        product: product._id,
-        quantity: item.quantity,
-        wholesalePriceAtTime: product.basePrice,
-        subTotal,
-        locationSnap: product.inventory.physicalPath || 'Unassigned'
-      });
-    }
-
-    const currentDebt = retailer.outstandingBalance || 0;
-    const limit = retailer.creditLimit || 50000;
-    const isOverLimit = (currentDebt + grossTotal) > limit;
-
-    let finalStatus = 'Pending';
-    let discountAmt = 0;
-    if (paymentTerms === 'Ready Cash') {
-      discountAmt = (grossTotal * 2.0) / 100;
-    }
-
-    const netPayable = grossTotal - discountAmt;
-    
-    // Only decrement stock if NOT over limit
-    if (!isOverLimit) {
-      const productsToUpdate = [];
-      for (const item of items) {
-        const product = products.find(p => p._id.toString() === item.product);
-        product.inventory.stockCount -= item.quantity;
-        productsToUpdate.push(product);
+      if (productMap.size !== normalizedItems.length) {
+        const err = new Error('One or more products not found');
+        err.statusCode = 400;
+        throw err;
       }
-      await Promise.all(productsToUpdate.map(p => p.save()));
-      finalStatus = 'Processing';
-    }
 
-    const order = await Order.create({
-      salesman: req.user._id,
-      retailer: retailerId,
-      items: orderItems,
-      totalOrderValue: grossTotal,
-      discountApplied: discountAmt,
-      netPayable: netPayable,
-      staffIncentiveAmount: netPayable * (retailer.incentivePercentage / 100 || 0),
-      status: finalStatus,
-      deliveryInfo
+      let grossTotal = 0;
+      const orderItems = [];
+
+      for (const item of normalizedItems) {
+        const product = productMap.get(String(item.product));
+        if (product.inventory.stockCount < item.quantity) {
+          const err = new Error(`Insufficient stock for ${product.name}`);
+          err.statusCode = 400;
+          throw err;
+        }
+        const subTotal = product.basePrice * item.quantity;
+        grossTotal += subTotal;
+        orderItems.push({
+          product: product._id,
+          quantity: item.quantity,
+          wholesalePriceAtTime: product.basePrice,
+          subTotal,
+          locationSnap: product.inventory.physicalPath || 'Unassigned',
+        });
+      }
+
+      const currentDebt = retailer.outstandingBalance || 0;
+      const limit = retailer.creditLimit || 50000;
+      const overLimit = currentDebt + grossTotal > limit;
+
+      let finalStatus = 'Pending';
+      let discountAmt = 0;
+      if (paymentTerms === 'Ready Cash') {
+        discountAmt = (grossTotal * READY_CASH_DISCOUNT) / 100;
+      }
+      const netPayable = grossTotal - discountAmt;
+
+      // Reserve stock atomically if order is within credit limit
+      if (!overLimit) {
+        for (const item of normalizedItems) {
+          const updated = await Product.findOneAndUpdate(
+            {
+              _id: item.product,
+              'inventory.stockCount': { $gte: item.quantity },
+            },
+            { $inc: { 'inventory.stockCount': -item.quantity } },
+            withSession(session, { new: true })
+          );
+          if (!updated) {
+            const productName = productMap.get(String(item.product))?.name || item.product;
+            const err = new Error(`Insufficient stock for ${productName}`);
+            err.statusCode = 400;
+            throw err;
+          }
+        }
+        finalStatus = 'Processing';
+      }
+
+      const gpsCoordinates = req.body?.gpsCoordinates;
+      const geoCheck = isValidCoordinate(gpsCoordinates)
+        ? evaluateGeofence(retailer.gpsLocation, gpsCoordinates)
+        : { verified: false };
+
+      const orderDoc = {
+        salesman: req.user._id || req.user.id,
+        retailer: retailerId,
+        items: orderItems,
+        totalOrderValue: grossTotal,
+        discountApplied: discountAmt,
+        netPayable,
+        staffIncentiveAmount: netPayable * ((retailer.incentivePercentage || 0) / 100),
+        status: finalStatus,
+        geofenceVerified: Boolean(geoCheck.verified),
+        deliveryInfo,
+      };
+      if (clientSyncId) {
+        orderDoc.clientSyncId = clientSyncId;
+      }
+
+      const [createdOrder] = await Order.create([orderDoc], withSession(session));
+
+      const retailerUpdate = {
+        $set: { lastOrderDate: new Date() },
+      };
+      if (!overLimit) {
+        retailerUpdate.$inc = { outstandingBalance: netPayable };
+      }
+      await Retailer.findByIdAndUpdate(retailerId, retailerUpdate, withSession(session));
+
+      if (!overLimit) {
+        const txDocs = normalizedItems.map((item) => ({
+          productId: item.product,
+          user: req.user._id || req.user.id,
+          type: 'OUTWARD',
+          quantity: -item.quantity,
+          reason: 'Order Reserved',
+          referenceId: createdOrder._id.toString(),
+        }));
+        await InventoryTransaction.insertMany(txDocs, withSession(session));
+      }
+
+      await AuditLog.create(
+        [
+          {
+            action: overLimit ? 'ORDER_CREATED_PENDING_CREDIT' : 'ORDER_CREATED_RESERVED',
+            performedBy: req.user._id || req.user.id,
+            targetId: createdOrder._id.toString(),
+            details: { retailerId, netPayable, status: finalStatus, clientSyncId: clientSyncId || undefined },
+            ipAddress: req.ip,
+          },
+        ],
+        withSession(session)
+      );
+
+      return { order: createdOrder, isOverLimit: overLimit };
     });
-
-    await Retailer.findByIdAndUpdate(retailerId, { lastOrderDate: new Date() });
-
-    if (!isOverLimit) {
-      await Retailer.findByIdAndUpdate(retailerId, {
-        $inc: { outstandingBalance: netPayable }
-      });
-    }
 
     res.status(201).json({
       success: true,
+      duplicate: false,
       requiresCreditApproval: isOverLimit,
       message: isOverLimit
-        ? "Order held for Manager Approval due to Credit Limit."
-        : "Order placed and reserved.",
-      order
+        ? 'Order held for Manager Approval due to Credit Limit.'
+        : 'Order placed and reserved.',
+      order,
     });
-
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    // Handle concurrent duplicate-key race on clientSyncId gracefully
+    if (error && error.code === 11000 && clientSyncId) {
+      const existingOrder = await Order.findOne({ clientSyncId }).lean();
+      if (existingOrder) {
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          requiresCreditApproval: existingOrder.status === 'Pending',
+          message: 'Order already synced (idempotent replay).',
+          order: existingOrder,
+        });
+      }
+    }
+    res.status(error.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 
@@ -161,17 +333,22 @@ exports.createOrder = async (req, res) => {
 // @route   GET /api/orders?status=Pending
 exports.getOrders = async (req, res) => {
   try {
-    const { status } = req.query;
-    let query = {};
+    const status = getSafeStringParam(req, 'status');
+    const retailer = getSafeStringParam(req, 'retailer');
+    const query = {};
 
     if (status) {
       query.status = status;
+    }
+    if (retailer) {
+      query.retailer = retailer;
     }
 
     const orders = await Order.find(query)
       .populate('retailer', 'shopName')
       .populate('items.product', 'name sku')
-      .sort({ createdAt: 1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     res.json(orders);
   } catch (err) {
@@ -179,19 +356,31 @@ exports.getOrders = async (req, res) => {
   }
 };
 
-// @desc    Update Order Status (e.g., Pending -> Packed)
+// @desc    Update Order Status via FSM (e.g., Processing -> Packed)
 // @route   PATCH /api/orders/:id/status
 exports.updateOrderStatus = async (req, res) => {
   try {
-    const { status } = req.body;
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true }
-    );
+    const { status } = req.body || {};
+    const order = await Order.findById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    const previousStatus = order.status;
+    assertValidOrderTransition(previousStatus, status, req.user?.role);
+
+    order.status = status;
+    await order.save();
+
+    await AuditLog.create({
+      action: 'ORDER_STATUS_UPDATED',
+      performedBy: req.user._id || req.user.id,
+      targetId: order._id.toString(),
+      details: { from: previousStatus, to: status },
+      ipAddress: req.ip,
+    });
+
     res.json({ success: true, order });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 
@@ -204,6 +393,7 @@ exports.getOrderById = async (req, res) => {
       .populate('salesman', 'username')
       .populate('items.product', 'name sku brand basePrice')
       .populate('approvedBy', 'username')
+      .lean();
     if (!order) return res.status(404).json({ message: 'Order not found' });
     res.json({ success: true, data: order });
   } catch (err) {
@@ -211,44 +401,169 @@ exports.getOrderById = async (req, res) => {
   }
 };
 
-// @desc    Cancel Order
+// @desc    Cancel Order Atomically (restores stock + balance for Processing/Packed orders)
 // @route   POST /api/orders/:id/cancel
 exports.cancelOrder = async (req, res) => {
   try {
-    const { reason } = req.body;
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ message: 'Order not found' });
-    if (order.status === 'Delivered' || order.status === 'Cancelled') {
-      return res.status(400).json({ message: `Cannot cancel a ${order.status} order.` });
-    }
-    
-    // If order was already Processing, restore stock
-    if (order.status === 'Processing') {
-      const productIds = order.items.map(item => item.product);
-      const products = await Product.find({ _id: { $in: productIds } });
-      const productsToUpdate = [];
-      for (const item of order.items) {
-        const product = products.find(p => p._id.toString() === item.product.toString());
-        if (product) {
-          product.inventory.stockCount += item.quantity;
-          productsToUpdate.push(product);
+    const { reason } = req.body || {};
+
+    const cancelledOrder = await runInTransaction(async (session) => {
+      const order = await Order.findById(req.params.id).session(session || null);
+      if (!order) {
+        const err = new Error('Order not found');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const previousStatus = order.status;
+      assertValidOrderTransition(previousStatus, 'Cancelled', req.user?.role);
+
+      // Restore stock & retailer balance if inventory was already reserved
+      if (previousStatus === 'Processing' || previousStatus === 'Packed') {
+        const productBulkOps = order.items.map((item) => ({
+          updateOne: {
+            filter: { _id: item.product },
+            update: { $inc: { 'inventory.stockCount': item.quantity } },
+          },
+        }));
+        if (productBulkOps.length > 0) {
+          await Product.bulkWrite(productBulkOps, withSession(session));
+        }
+
+        await Retailer.findByIdAndUpdate(
+          order.retailer,
+          { $inc: { outstandingBalance: -order.netPayable } },
+          withSession(session)
+        );
+
+        const returnTxDocs = order.items.map((item) => ({
+          productId: item.product,
+          user: req.user._id || req.user.id,
+          type: 'RETURN',
+          quantity: item.quantity,
+          reason: `Order Cancelled: ${reason || 'Cancelled by user'}`,
+          referenceId: order._id.toString(),
+        }));
+        if (returnTxDocs.length > 0) {
+          await InventoryTransaction.insertMany(returnTxDocs, withSession(session));
         }
       }
-      await Promise.all(productsToUpdate.map(p => p.save()));
-      
-      // We should also decrement outstanding balance from retailer here, but leaving as is since cancel logic wasn't explicitly asked to be changed beyond what was there, wait actually it says "Restore stock if it was deducted", so the comment was there. I'll add the balance update too.
-      await Retailer.findByIdAndUpdate(order.retailer, {
-        $inc: { outstandingBalance: -order.netPayable }
-      });
-    }
 
-    order.status = 'Cancelled';
-    order.cancelledBy = req.user._id;
-    order.cancellationReason = reason || 'Cancelled by user';
-    await order.save();
-    
-    res.json({ success: true, message: 'Order cancelled', data: order });
+      order.status = 'Cancelled';
+      order.cancelledBy = req.user._id || req.user.id;
+      order.cancellationReason = reason || 'Cancelled by user';
+      await order.save(withSession(session));
+
+      await AuditLog.create(
+        [
+          {
+            action: 'ORDER_CANCELLED',
+            performedBy: req.user._id || req.user.id,
+            targetId: order._id.toString(),
+            details: {
+              from: previousStatus,
+              reason: order.cancellationReason,
+              restoredStockAndBalance: previousStatus === 'Processing' || previousStatus === 'Packed',
+            },
+            ipAddress: req.ip,
+          },
+        ],
+        withSession(session)
+      );
+
+      return order;
+    });
+
+    res.json({ success: true, message: 'Order cancelled', data: cancelledOrder });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
+
+// @desc    Generate GST Invoice + 80mm Thermal Receipt payload for an order
+// @route   GET /api/orders/:id/invoice
+// @access  Private
+exports.getOrderInvoice = async (req, res) => {
+  try {
+    const order = await Order.findById(req.params.id)
+      .populate('retailer', 'shopName ownerName phoneNumber gstNumber address')
+      .populate('salesman', 'username role')
+      .populate('items.product', 'name sku brand hsnCode')
+      .lean();
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    const invoice = buildInvoiceData(order);
+    const thermalReceipt = formatThermalReceipt(invoice);
+    const whatsappMessage = formatWhatsAppInvoiceText(invoice);
+    const whatsappUrl = buildWhatsAppDeepLink(invoice.customer.phoneNumber, whatsappMessage);
+
+    res.json({
+      success: true,
+      invoice,
+      thermalReceipt,
+      whatsappMessage,
+      whatsappUrl,
+      whatsappSent: Boolean(order.whatsappSent),
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+// @desc    Deliver order invoice via WhatsApp Cloud API (with wa.me fallback)
+// @route   POST /api/orders/:id/send-whatsapp
+// @access  Private (Salesman, Manager, Boss, Admin)
+exports.sendOrderInvoiceWhatsApp = async (req, res) => {
+  try {
+    const order = await Order.findById(req.params.id)
+      .populate('retailer', 'shopName ownerName phoneNumber gstNumber address')
+      .populate('salesman', 'username role')
+      .populate('items.product', 'name sku brand hsnCode');
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    const invoice = buildInvoiceData(order.toObject ? order.toObject() : order);
+    const message = formatWhatsAppInvoiceText(invoice);
+    const recipientPhone = req.body?.phoneNumber || invoice.customer.phoneNumber;
+
+    const delivery = await sendWhatsAppTextMessage({
+      to: recipientPhone,
+      message,
+    });
+
+    if (delivery.sent) {
+      order.whatsappSent = true;
+      await order.save();
+    }
+
+    AuditLog.create({
+      action: 'INVOICE_WHATSAPP_SENT',
+      performedBy: req.user._id || req.user.id,
+      targetId: String(order._id),
+      details: {
+        invoiceNumber: invoice.invoiceNumber,
+        shopName: invoice.customer.shopName,
+        sentViaCloudApi: delivery.sent,
+        provider: delivery.provider,
+      },
+      ipAddress: req.ip,
+    }).catch(() => {});
+
+    res.json({
+      success: true,
+      invoiceNumber: invoice.invoiceNumber,
+      delivery,
+      whatsappUrl: delivery.fallbackUrl,
+      whatsappSent: Boolean(order.whatsappSent || delivery.sent),
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+exports.aggregateOrderItems = aggregateOrderItems;
