@@ -24,12 +24,16 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   void _loadCatalog() async {
-    final db = await DatabaseHelper.instance.database;
-    final products = await db.query('products');
-    if (!mounted) return;
-    setState(() {
-      _catalog = products;
-    });
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final products = await db.query('products');
+      if (!mounted) return;
+      setState(() {
+        _catalog = products;
+      });
+    } catch (_) {
+      // Leave empty catalog if local SQLite is unavailable
+    }
   }
 
   void _addToCart(Map<String, dynamic> product) {

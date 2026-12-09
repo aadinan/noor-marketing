@@ -10,6 +10,10 @@
     "build:frontend": "npm run build --workspace=frontend",
     "build": "npm run build --workspace=frontend",
     "lint": "npm run lint --workspace=frontend",
+    "test": "npm test --workspace=backend && npm test --workspace=frontend",
+    "test:backend": "npm test --workspace=backend",
+    "test:frontend": "npm test --workspace=frontend",
+    "benchmark": "node backend/scripts/load-baseline.js",
     "dev": "npm run build:frontend && node backend/server.js",
     "start": "node backend/server.js"
   }

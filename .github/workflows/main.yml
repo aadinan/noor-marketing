@@ -2,48 +2,80 @@ name: Noor Marketing ERP CI/CD
 
 on:
   push:
-    branches: [ "main", "dev" ]
+    branches: ["main", "dev"]
   pull_request:
-    branches: [ "main", "dev" ]
+    branches: ["main", "dev"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend-test:
+    name: Backend Tests (Node 22)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./backend
     steps:
-    - uses: actions/checkout@v3
-    - name: Use Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '18.x'
-    - run: npm ci
-    - run: npm test
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+      - name: Install Workspace Dependencies
+        run: npm ci
+      - name: Run Backend Test Suite
+        env:
+          JWT_SECRET: ci-ephemeral-jwt-secret-key
+        run: npm test --workspace=backend
 
-  frontend-build:
+  frontend-verify:
+    name: Frontend Lint, Tests & Production Build
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./frontend
     steps:
-    - uses: actions/checkout@v3
-    - name: Use Node.js
-      uses: actions/setup-node@v3
-      with:
-        node-version: '18.x'
-    - run: npm ci
-    - run: npm run build
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+      - name: Install Workspace Dependencies
+        run: npm ci
+      - name: Run ESLint
+        run: npm run lint
+      - name: Run Frontend Tests
+        run: npm test --workspace=frontend
+      - name: Build Production Bundle
+        run: npm run build
 
-  flutter-test:
+  security-audit:
+    name: Production Dependency Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+      - name: Audit Production Dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  flutter-verify:
+    name: Flutter Static Analysis & Tests
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: ./inventory_mobile
     steps:
-    - uses: actions/checkout@v3
-    - uses: subosito/flutter-action@v2
-      with:
-        flutter-version: '3.19.0'
-    - run: flutter pub get
-    - run: flutter test
+      - uses: actions/checkout@v4
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.2'
+          cache: true
+      - name: Install Dart Dependencies
+        run: flutter pub get
+      - name: Static Analysis
+        run: flutter analyze
+      - name: Run Flutter Tests
+        run: flutter test
