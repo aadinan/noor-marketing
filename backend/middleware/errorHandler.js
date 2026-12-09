@@ -26,7 +26,7 @@ const errorHandler = (err, req, res, next) => {
         return res.status(422).json({ success: false, message });
     }
 
-    // MongoDB offline graceful fallback for AI Studio preview
+    // MongoDB offline graceful fallback (strictly non-production only per AGENTS.md §1)
     if (
         err.name === 'MongooseError' ||
         err.name === 'MongoNetworkError' ||
@@ -37,6 +37,9 @@ const errorHandler = (err, req, res, next) => {
             err.message.includes('before initial connection is complete')
         ))
     ) {
+        if (process.env.NODE_ENV === 'production') {
+            return res.status(503).json({ success: false, message: 'Service temporarily unavailable (database offline)' });
+        }
         console.warn('[AI Studio] Database offline — returning mock empty response');
         if (req.method === 'GET') {
             return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});

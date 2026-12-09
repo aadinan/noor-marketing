@@ -169,7 +169,7 @@ async function evaluateAllRetailers() {
  * Weekly cron scheduler (Sunday 00:00).
  */
 const runCreditEngine = () => {
-  cron.schedule('0 0 * * 0', async () => {
+  return cron.schedule('0 0 * * 0', async () => {
     try {
       await evaluateAllRetailers();
     } catch (err) {

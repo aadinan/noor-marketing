@@ -21,6 +21,10 @@ exports.markDelivered = async (req, res) => {
     const { paymentCollected, paymentMode, driverNotes, proofDescription } = req.body;
     const delivery = await Delivery.findById(req.params.id);
     if (!delivery) return res.status(404).json({ message: 'Delivery not found' });
+
+    if (req.user?.role === 'Salesman' && String(delivery.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to complete another salesman\'s delivery' });
+    }
     
     delivery.status = 'DELIVERED';
     delivery.deliveredAt = new Date();

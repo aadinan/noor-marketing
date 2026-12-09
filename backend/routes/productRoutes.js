@@ -10,7 +10,7 @@ const {
 const { protect, authorize } = require('../middleware/authMiddleware');
 
 // 1. Get all products (Searchable) - Open to all logged-in staff
-router.get('/', protect, getProducts);
+router.get('/', protect, authorize('Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin'), getProducts);
 
 // 2. Scientific Reorder Report for Manager Dashboard
 // NOTE: Must come BEFORE /:id routes to avoid being swallowed as a param

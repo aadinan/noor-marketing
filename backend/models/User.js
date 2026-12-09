@@ -10,12 +10,21 @@ const UserSchema = new mongoose.Schema({
   },
   password: { 
     type: String, 
-    required: true 
+    required: true,
+    select: false
   },
   role: { 
     type: String, 
     enum: ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman'], 
     default: 'Salesman'
+  },
+  isActive: {
+    type: Boolean,
+    default: true
+  },
+  tokenVersion: {
+    type: Number,
+    default: 0
   }
 }, { timestamps: true });
 

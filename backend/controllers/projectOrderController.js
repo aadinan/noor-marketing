@@ -81,6 +81,10 @@ exports.getProjectOrderById = async (req, res) => {
       .populate('approvedBy', 'username')
       .populate('rejectedBy', 'username');
     if (!project) return res.status(404).json({ message: 'Project Order not found' });
+    const ownerId = project.salesman?._id ? String(project.salesman._id) : String(project.salesman || '');
+    if (req.user?.role === 'Salesman' && ownerId !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to view this project order' });
+    }
     res.json({ success: true, data: project });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -91,6 +95,9 @@ exports.approveProjectOrder = async (req, res) => {
   try {
     const project = await ProjectOrder.findById(req.params.id);
     if (!project) return res.status(404).json({ message: 'Project Order not found' });
+    if (req.user?.role === 'Salesman' && String(project.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this project order' });
+    }
     
     project.quotationStatus = 'APPROVED';
     project.approvedBy = req.user._id;
@@ -107,6 +114,9 @@ exports.rejectProjectOrder = async (req, res) => {
     const { reason } = req.body;
     const project = await ProjectOrder.findById(req.params.id);
     if (!project) return res.status(404).json({ message: 'Project Order not found' });
+    if (req.user?.role === 'Salesman' && String(project.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this project order' });
+    }
     
     project.quotationStatus = 'REJECTED';
     project.rejectedBy = req.user._id;
@@ -123,6 +133,9 @@ exports.convertProjectToActiveOrder = async (req, res) => {
   try {
     const project = await ProjectOrder.findById(req.params.id);
     if (!project) return res.status(404).json({ message: 'Project Order not found' });
+    if (req.user?.role === 'Salesman' && String(project.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this project order' });
+    }
     if (project.quotationStatus !== 'APPROVED') {
       return res.status(400).json({ message: 'Only APPROVED quotations can be converted to active orders' });
     }

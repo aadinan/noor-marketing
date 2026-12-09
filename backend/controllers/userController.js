@@ -48,7 +48,15 @@ exports.createUser = async (req, res) => {
       req.ip
     );
 
-    res.status(201).json({ message: "User created successfully", user: newUser });
+    const safeUser = {
+      _id: newUser._id,
+      username: newUser.username,
+      role: newUser.role,
+      isActive: newUser.isActive,
+      createdAt: newUser.createdAt,
+    };
+
+    res.status(201).json({ message: "User created successfully", user: safeUser });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -61,12 +69,18 @@ exports.updateUser = async (req, res) => {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ message: "User not found" });
 
-    const { role, password } = req.body;
+    const { role, password, isActive } = req.body;
     const oldRole = user.role;
 
     // Update Fields
     if (role) user.role = role;
     if (password) user.password = password; // Will be re-hashed by Model
+    if (typeof isActive === 'boolean') user.isActive = isActive;
+
+    // Revoke existing JWTs whenever role, password, or active status changes
+    if (role || password || typeof isActive === 'boolean') {
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
+    }
 
     await user.save();
 

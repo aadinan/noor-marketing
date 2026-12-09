@@ -30,6 +30,18 @@ const protect = async (req, res, next) => {
         return res.status(401).json({ message: 'Not authorized, user not found' });
       }
 
+      if (req.user.isActive === false) {
+        return res.status(401).json({ message: 'Not authorized, account deactivated' });
+      }
+
+      if (
+        typeof decoded.tokenVersion === 'number' &&
+        typeof req.user.tokenVersion === 'number' &&
+        decoded.tokenVersion !== req.user.tokenVersion
+      ) {
+        return res.status(401).json({ message: 'Not authorized, token revoked' });
+      }
+
       return next(); // Pass control to the next function (the controller)
     } catch (error) {
       return res.status(401).json({ message: 'Not authorized, token failed' });
@@ -44,6 +56,9 @@ const protect = async (req, res, next) => {
 // RBAC: Middleware to grant access to specific roles
 const authorize = (...roles) => {
   return (req, res, next) => {
+    if (!req.user || !req.user.role) {
+      return res.status(401).json({ message: 'Not authorized' });
+    }
     if (!roles.map(r => r.toLowerCase()).includes(req.user.role.toLowerCase())) {
       return res.status(403).json({ 
         message: `User role '${req.user.role}' is not authorized to access this route` 

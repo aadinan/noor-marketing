@@ -25,6 +25,9 @@ function buildInvoiceData(order, options = {}) {
   if (!order) {
     throw new Error('Order is required to generate an invoice');
   }
+  if (process.env.NODE_ENV === 'production' && !process.env.COMPANY_GSTIN) {
+    throw new Error('COMPANY_GSTIN environment variable is required in production to generate tax invoices');
+  }
 
   const gstRate = Number.isFinite(Number(options.gstRate)) ? Number(options.gstRate) : DEFAULT_GST_RATE;
   const orderId = String(order._id || order.id || 'DRAFT');

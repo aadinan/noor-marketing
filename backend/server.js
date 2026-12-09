@@ -4,6 +4,7 @@ const express = require('express');
 const dotenv = require('dotenv');
 const cors = require('cors');
 const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
 const connectDB = require('./config/db');
 const runCreditEngine = require('./utils/creditEngine');
@@ -14,17 +15,39 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 
 const app = express();
 
-// Security Headers (frameguard/CSP relaxed for SPA & iframe preview compatibility)
-app.use(helmet({
+// Trust first reverse-proxy hop (Render / Railway / Nginx / ALB) so req.ip and rate limits reflect real clients
+app.set('trust proxy', 1);
+
+// Environment-aware Security Headers: strict CSP + frameguard in production, relaxed in dev/preview
+const prodHelmet = helmet({
+  frameguard: { action: 'sameorigin' },
+});
+const devHelmet = helmet({
   contentSecurityPolicy: false,
   frameguard: false,
-}));
+});
+app.use((req, res, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    return prodHelmet(req, res, next);
+  }
+  return devHelmet(req, res, next);
+});
 
-// Middleware
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
-  : null;
-app.use(cors(allowedOrigins ? { origin: allowedOrigins, credentials: true } : {}));
+// Environment-aware CORS: mandatory explicit CORS_ORIGIN in production (deny cross-origin if unset)
+app.use((req, res, next) => {
+  const allowedOrigins = process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+    : [];
+
+  if (allowedOrigins.length > 0) {
+    return cors({ origin: allowedOrigins, credentials: true })(req, res, next);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return cors({ origin: false })(req, res, next);
+  }
+  return cors()(req, res, next);
+});
+
 app.use(express.json({
   verify: (req, _res, buf) => {
     req.rawBody = buf;
@@ -32,9 +55,36 @@ app.use(express.json({
 }));
 app.use(require('./middleware/sanitize'));
 
+// Public Liveness & MongoDB Readiness Health Endpoint (exempt from RBAC & rate limiting)
+app.get('/api/health', (_req, res) => {
+  const readyState = mongoose.connection.readyState;
+  const connected = readyState === 1;
+  return res.status(connected ? 200 : 503).json({
+    status: connected ? 'ok' : 'degraded',
+    liveness: 'ok',
+    db: {
+      connected,
+      readyState,
+    },
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Global API Rate Limiter (protects against abuse/DoS while allowing normal ERP traffic)
+const globalApiRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.API_RATE_LIMIT_MAX) || 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/health',
+  message: { success: false, message: 'Too many API requests. Please try again shortly.' },
+});
+app.use('/api', globalApiRateLimiter);
+
 // Graceful offline fallback for non-auth, non-integration API routes in non-production preview
 app.use('/api', (req, res, next) => {
-  const isExempt = req.path.startsWith('/auth') || req.path.startsWith('/integration');
+  const isExempt = req.path.startsWith('/auth') || req.path.startsWith('/integration') || req.path === '/health';
   if (mongoose.connection.readyState !== 1 && !isExempt) {
     if (process.env.NODE_ENV === 'production') {
       return res.status(503).json({
@@ -119,10 +169,66 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 3000;
 
-if (require.main === module) {
-  connectDB();
-  runCreditEngine();
-  app.listen(PORT, '0.0.0.0', () => console.log(`🚀 Server running on http://0.0.0.0:${PORT}`));
+function validateProductionEnv() {
+  if (process.env.NODE_ENV !== 'production') return;
+  const missing = [];
+  if (!process.env.MONGO_URI && !process.env.MONGODB_URI) missing.push('MONGO_URI');
+  if (!process.env.JWT_SECRET) missing.push('JWT_SECRET');
+  if (!process.env.CORS_ORIGIN) missing.push('CORS_ORIGIN');
+  if (!process.env.COMPANY_GSTIN) missing.push('COMPANY_GSTIN');
+  if (missing.length > 0) {
+    throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
+  }
 }
 
+async function startServer() {
+  validateProductionEnv();
+  await connectDB();
+  const creditCronTask = runCreditEngine();
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`🚀 Server running on http://0.0.0.0:${PORT}`);
+  });
+
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}. Starting graceful shutdown...`);
+
+    const forceTimer = setTimeout(() => {
+      console.error('Graceful shutdown timed out; forcing exit.');
+      process.exit(1);
+    }, 10000);
+    forceTimer.unref();
+
+    try {
+      if (creditCronTask && typeof creditCronTask.stop === 'function') {
+        creditCronTask.stop();
+      }
+      await new Promise((resolve) => httpServer.close(resolve));
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.connection.close(false);
+      }
+      clearTimeout(forceTimer);
+      process.exit(0);
+    } catch (err) {
+      console.error('Error during graceful shutdown:', err.message);
+      process.exit(1);
+    }
+  };
+
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+
+  return httpServer;
+}
+
+if (require.main === module) {
+  startServer().catch((err) => {
+    console.error(`Fatal startup error: ${err.message}`);
+    process.exit(1);
+  });
+}
+
+app.validateProductionEnv = validateProductionEnv;
 module.exports = app;

@@ -11,9 +11,9 @@ const {
 
 router.use(protect);
 
-router.post('/', recordPayment);
-router.get('/', getPayments);
-router.get('/eod-report', getEODReport);
+router.post('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), recordPayment);
+router.get('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), getPayments);
+router.get('/eod-report', authorize('Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin'), getEODReport);
 router.patch('/:id/status', authorize('Admin', 'Boss', 'Manager'), updatePaymentStatus);
 
 module.exports = router;

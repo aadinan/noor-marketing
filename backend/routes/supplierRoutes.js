@@ -27,7 +27,7 @@ router.put('/purchase-orders/:id/receive', authorize('Admin', 'Boss', 'Manager',
 
 // Supplier CRUD
 router.post('/', authorize('Admin', 'Boss', 'Manager'), createSupplier);
-router.get('/', getSuppliers);
-router.get('/:id', getSupplierById);
+router.get('/', authorize('Warehouse', 'Manager', 'Boss', 'Admin'), getSuppliers);
+router.get('/:id', authorize('Warehouse', 'Manager', 'Boss', 'Admin'), getSupplierById);
 
 module.exports = router;

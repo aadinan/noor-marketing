@@ -12,8 +12,8 @@ const {
 
 router.use(protect);
 
-router.get('/history/:productId', getTransactionHistory);
-router.get('/alerts', getLowStockAlerts);
+router.get('/history/:productId', authorize('Warehouse', 'Manager', 'Boss', 'Admin'), getTransactionHistory);
+router.get('/alerts', authorize('Warehouse', 'Manager', 'Boss', 'Admin'), getLowStockAlerts);
 router.post('/run-analysis', authorize('Admin', 'Boss', 'Manager', 'Warehouse'), triggerInventoryAnalysis);
 router.get('/exceptions', authorize('Warehouse', 'Manager', 'Admin', 'Boss'), getStockExceptions);
 router.post('/exceptions', authorize('Warehouse', 'Manager', 'Admin', 'Boss'), reportStockException);

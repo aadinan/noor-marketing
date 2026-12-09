@@ -1,14 +1,40 @@
 const Product = require('../models/Product');
 const { getSafeStringParam, getSafeNumberParam, escapeRegex } = require('../utils/sanitizeQuery');
 
+const STANDARD_PRODUCT_FIELDS = ['sku', 'productCode', 'name', 'brand', 'category', 'specifications'];
+const PRIVILEGED_PRODUCT_FIELDS = ['basePrice', 'mrp', 'isActive'];
+const ALLOWED_INVENTORY_FIELDS = ['stockCount', 'packagingQty', 'location', 'alertLevel', 'maxCapacity'];
+
+function pickProductInventory(rawInventory, { allowStockCount = false } = {}) {
+  if (!rawInventory || typeof rawInventory !== 'object') return undefined;
+  const inv = {};
+  for (const key of ALLOWED_INVENTORY_FIELDS) {
+    if (key === 'stockCount' && !allowStockCount) continue;
+    if (Object.prototype.hasOwnProperty.call(rawInventory, key)) {
+      inv[key] = rawInventory[key];
+    }
+  }
+  return Object.keys(inv).length > 0 ? inv : undefined;
+}
+
 // @desc    Add a new product to inventory
 // @route   POST /api/products
-// @access  Private (Admin Only)
+// @access  Private (Warehouse, Manager, Boss, Admin)
 exports.createProduct = async (req, res) => {
   try {
-    // We don't need manual validation here because 
-    // Mongoose schema will enforce types (Number, String, etc.)
-    const product = await Product.create(req.body);
+    const body = req.body || {};
+    const payload = {};
+    for (const key of [...STANDARD_PRODUCT_FIELDS, ...PRIVILEGED_PRODUCT_FIELDS]) {
+      if (Object.prototype.hasOwnProperty.call(body, key)) {
+        payload[key] = body[key];
+      }
+    }
+    const safeInventory = pickProductInventory(body.inventory, { allowStockCount: true });
+    if (safeInventory) {
+      payload.inventory = safeInventory;
+    }
+
+    const product = await Product.create(payload);
 
     res.status(201).json({
       success: true,
@@ -92,12 +118,39 @@ exports.getProducts = async (req, res) => {
 
 // @desc    Update product stock or details
 // @route   PUT /api/products/:id
-// @access  Private (Admin or Warehouse)
+// @access  Private (Admin, Manager, Warehouse)
 exports.updateProduct = async (req, res) => {
   try {
+    const body = req.body || {};
+    const isPrivileged = req.user && ['Admin', 'Boss', 'Manager'].includes(req.user.role);
+    const allowedTopLevel = isPrivileged
+      ? [...STANDARD_PRODUCT_FIELDS, ...PRIVILEGED_PRODUCT_FIELDS]
+      : STANDARD_PRODUCT_FIELDS;
+
+    const updates = {};
+    for (const key of allowedTopLevel) {
+      if (Object.prototype.hasOwnProperty.call(body, key)) {
+        updates[key] = body[key];
+      }
+    }
+
+    const safeInventory = pickProductInventory(body.inventory, { allowStockCount: true });
+    if (safeInventory) {
+      for (const [k, v] of Object.entries(safeInventory)) {
+        updates[`inventory.${k}`] = v;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No permitted fields provided for product update',
+      });
+    }
+
     const product = await Product.findByIdAndUpdate(
       req.params.id,
-      req.body,
+      { $set: updates },
       { new: true, runValidators: true }
     );
 

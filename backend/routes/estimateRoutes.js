@@ -5,11 +5,11 @@ const ctrl = require('../controllers/estimateController');
 
 router.use(protect);
 
-router.post('/', ctrl.createEstimate);
-router.get('/', ctrl.getEstimates);
-router.get('/:id', ctrl.getEstimateById);
+router.post('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), ctrl.createEstimate);
+router.get('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), ctrl.getEstimates);
+router.get('/:id', authorize('Salesman', 'Manager', 'Boss', 'Admin'), ctrl.getEstimateById);
 router.put('/:id/approve', authorize('Manager', 'Boss', 'Admin'), ctrl.approveEstimate);
 router.put('/:id/reject', authorize('Manager', 'Boss', 'Admin'), ctrl.rejectEstimate);
-router.post('/:id/convert', ctrl.convertEstimateToOrder);
+router.post('/:id/convert', authorize('Salesman', 'Manager', 'Boss', 'Admin'), ctrl.convertEstimateToOrder);
 
 module.exports = router;

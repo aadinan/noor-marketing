@@ -42,17 +42,21 @@ exports.login = async (req, res) => {
   }
 
   try {
-    const user = await User.findOne({ username: username.trim() });
+    const user = await User.findOne({ username: username.trim() }).select('+password');
 
     if (!user) {
       return res.status(401).json({ message: 'Invalid credentials' });
+    }
+
+    if (user.isActive === false) {
+      return res.status(401).json({ message: 'Account is deactivated' });
     }
 
     const isMatch = await user.matchPassword(password);
 
     if (isMatch) {
       const token = jwt.sign(
-        { id: user._id, role: user.role },
+        { id: user._id, role: user.role, tokenVersion: user.tokenVersion || 0 },
         getJwtSecret(),
         { expiresIn: '30d' }
       );

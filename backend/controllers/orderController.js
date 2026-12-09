@@ -329,6 +329,14 @@ exports.createOrder = async (req, res) => {
   }
 };
 
+// Helper: check if a Salesman owns a document's salesman reference
+function isSalesmanOwner(docSalesman, user) {
+  if (!docSalesman || !user) return false;
+  const ownerId = docSalesman._id ? String(docSalesman._id) : String(docSalesman);
+  const userId = String(user._id || user.id || '');
+  return Boolean(ownerId && userId && ownerId === userId);
+}
+
 // @desc    Get All Orders (With Filter)
 // @route   GET /api/orders?status=Pending
 exports.getOrders = async (req, res) => {
@@ -337,6 +345,9 @@ exports.getOrders = async (req, res) => {
     const retailer = getSafeStringParam(req, 'retailer');
     const query = {};
 
+    if (req.user?.role === 'Salesman') {
+      query.salesman = req.user._id || req.user.id;
+    }
     if (status) {
       query.status = status;
     }
@@ -363,6 +374,10 @@ exports.updateOrderStatus = async (req, res) => {
     const { status } = req.body || {};
     const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    if (req.user?.role === 'Salesman' && !isSalesmanOwner(order.salesman, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to update this order' });
+    }
 
     const previousStatus = order.status;
     assertValidOrderTransition(previousStatus, status, req.user?.role);
@@ -395,6 +410,9 @@ exports.getOrderById = async (req, res) => {
       .populate('approvedBy', 'username')
       .lean();
     if (!order) return res.status(404).json({ message: 'Order not found' });
+    if (req.user?.role === 'Salesman' && !isSalesmanOwner(order.salesman, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to view this order' });
+    }
     res.json({ success: true, data: order });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -495,6 +513,10 @@ exports.getOrderInvoice = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
+    if (req.user?.role === 'Salesman' && !isSalesmanOwner(order.salesman, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to view this invoice' });
+    }
+
     const invoice = buildInvoiceData(order);
     const thermalReceipt = formatThermalReceipt(invoice);
     const whatsappMessage = formatWhatsAppInvoiceText(invoice);
@@ -527,9 +549,28 @@ exports.sendOrderInvoiceWhatsApp = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
+    if (req.user?.role === 'Salesman' && !isSalesmanOwner(order.salesman, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized to send invoice for this order' });
+    }
+
     const invoice = buildInvoiceData(order.toObject ? order.toObject() : order);
     const message = formatWhatsAppInvoiceText(invoice);
-    const recipientPhone = req.body?.phoneNumber || invoice.customer.phoneNumber;
+    const isPrivileged = ['Admin', 'Boss', 'Manager'].includes(req.user?.role);
+    const requestedPhone = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber.trim() : '';
+    const registeredPhone = String(invoice.customer.phoneNumber || '').trim();
+
+    if (requestedPhone && !isPrivileged) {
+      const normReq = requestedPhone.replace(/\D/g, '');
+      const normReg = registeredPhone.replace(/\D/g, '');
+      if (!normReg || normReq !== normReg) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only privileged roles may override the registered retailer phone number',
+        });
+      }
+    }
+
+    const recipientPhone = requestedPhone || registeredPhone;
 
     const delivery = await sendWhatsAppTextMessage({
       to: recipientPhone,

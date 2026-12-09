@@ -87,6 +87,10 @@ exports.getEstimateById = async (req, res) => {
       .populate('convertedSalesOrderId');
       
     if (!estimate) return res.status(404).json({ message: 'Estimate not found' });
+    const ownerId = estimate.salesman?._id ? String(estimate.salesman._id) : String(estimate.salesman || '');
+    if (req.user?.role === 'Salesman' && ownerId !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to view this estimate' });
+    }
     res.json({ success: true, data: estimate });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -97,6 +101,9 @@ exports.approveEstimate = async (req, res) => {
   try {
     const estimate = await Estimate.findById(req.params.id);
     if (!estimate) return res.status(404).json({ message: 'Estimate not found' });
+    if (req.user?.role === 'Salesman' && String(estimate.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this estimate' });
+    }
     
     estimate.status = 'APPROVED';
     await estimate.save();
@@ -111,6 +118,9 @@ exports.rejectEstimate = async (req, res) => {
   try {
     const estimate = await Estimate.findById(req.params.id);
     if (!estimate) return res.status(404).json({ message: 'Estimate not found' });
+    if (req.user?.role === 'Salesman' && String(estimate.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this estimate' });
+    }
     
     estimate.status = 'REJECTED';
     await estimate.save();
@@ -125,6 +135,9 @@ exports.convertEstimateToOrder = async (req, res) => {
   try {
     const estimate = await Estimate.findById(req.params.id);
     if (!estimate) return res.status(404).json({ message: 'Estimate not found' });
+    if (req.user?.role === 'Salesman' && String(estimate.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this estimate' });
+    }
     if (estimate.status !== 'APPROVED') {
       return res.status(400).json({ message: 'Only APPROVED estimates can be converted' });
     }

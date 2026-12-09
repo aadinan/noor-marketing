@@ -12,11 +12,11 @@ const {
 
 router.use(protect);
 
-router.post('/', createQuotation);
-router.get('/', getQuotations);
-router.get('/:id', getQuotationById);
+router.post('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), createQuotation);
+router.get('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), getQuotations);
+router.get('/:id', authorize('Salesman', 'Manager', 'Boss', 'Admin'), getQuotationById);
 router.put('/:id/approve', authorize('Admin', 'Boss', 'Manager'), approveQuotation);
 router.put('/:id/reject', authorize('Admin', 'Boss', 'Manager'), rejectQuotation);
-router.post('/:id/convert', convertQuoteToOrder);
+router.post('/:id/convert', authorize('Salesman', 'Manager', 'Boss', 'Admin'), convertQuoteToOrder);
 
 module.exports = router;

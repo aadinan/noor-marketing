@@ -35,13 +35,19 @@ exports.createRetailer = async (req, res) => {
     }
 
     // 3. Create Retailer explicitly (Avoid spreading req.body to prevent pollution)
+    // Only privileged roles may set a custom initial creditLimit; Salesman defaults to 10000
+    const isPrivilegedCreator = req.user && ['Admin', 'Boss', 'Manager'].includes(req.user.role);
+    const safeCreditLimit = isPrivilegedCreator && creditLimit !== undefined
+      ? Number(creditLimit)
+      : 10000;
+
     const retailer = new Retailer({
       shopName,
       ownerName,
       phoneNumber,
       gstNumber,
       address, // Ensure this is an object: { line1, city }
-      creditLimit: Number(creditLimit) || 10000,
+      creditLimit: Number.isFinite(safeCreditLimit) && safeCreditLimit >= 0 ? safeCreditLimit : 10000,
 
       incentiveStaffName: incentiveStaffName || "",
       incentiveStaffPhone: incentiveStaffPhone || "",
@@ -144,6 +150,13 @@ exports.getRetailerById = async (req, res) => {
   try {
     const retailer = await Retailer.findById(req.params.id);
     if (!retailer) return res.status(404).json({ message: "Retailer not found" });
+    if (
+      req.user?.role === 'Salesman' &&
+      retailer.assignedSalesman &&
+      String(retailer.assignedSalesman) !== String(req.user._id || req.user.id)
+    ) {
+      return res.status(403).json({ message: 'Not authorized to view this retailer' });
+    }
     res.json(retailer);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -154,6 +167,16 @@ exports.getRetailerById = async (req, res) => {
 // @route   PUT /api/retailers/:id
 exports.updateRetailer = async (req, res) => {
   try {
+    const existing = await Retailer.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'Retailer not found' });
+
+    if (
+      req.user?.role === 'Salesman' &&
+      existing.assignedSalesman &&
+      String(existing.assignedSalesman) !== String(req.user._id || req.user.id)
+    ) {
+      return res.status(403).json({ message: 'Not authorized to update this retailer' });
+    }
     const STANDARD_FIELDS = [
       'shopName',
       'ownerName',

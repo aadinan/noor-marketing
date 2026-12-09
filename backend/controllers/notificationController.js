@@ -16,8 +16,14 @@ exports.getNotifications = async (req, res) => {
 
 exports.markRead = async (req, res) => {
   try {
-    const notification = await Notification.findByIdAndUpdate(
-      req.params.id,
+    const notification = await Notification.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        $or: [
+          { recipientId: req.user._id || req.user.id },
+          { recipientRole: req.user.role }
+        ]
+      },
       { isRead: true },
       { new: true }
     );

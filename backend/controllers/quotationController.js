@@ -106,6 +106,10 @@ exports.convertQuoteToOrder = async (req, res) => {
     const quote = await Quotation.findById(id);
     if (!quote) return res.status(404).json({ message: "Quotation not found" });
 
+    if (req.user?.role === 'Salesman' && String(quote.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to convert this quotation' });
+    }
+
     // VALIDATION CHECKS
     if (quote.status === 'CONVERTED') return res.status(400).json({ message: "Already converted!" });
     if (quote.status !== 'ACCEPTED' && quote.status !== 'APPROVED') {
@@ -187,6 +191,9 @@ exports.getQuotationById = async (req, res) => {
       .populate('retailer', 'shopName address')
       .populate('items.product', 'name sku productCode');
     if (!quote) return res.status(404).json({ message: 'Quote not found' });
+    if (req.user?.role === 'Salesman' && String(quote.salesman) !== String(req.user._id || req.user.id)) {
+      return res.status(403).json({ message: 'Not authorized to view this quotation' });
+    }
     res.json(quote);
   } catch (err) {
     res.status(500).json({ message: err.message });
