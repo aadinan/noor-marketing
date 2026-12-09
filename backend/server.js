@@ -152,6 +152,8 @@ const incentiveRoutes = require('./routes/incentiveRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const beatRoutes = require('./routes/beatRoutes');
 const vyaparRoutes = require('./routes/vyaparRoutes');
+const rateSheetRoutes = require('./routes/rateSheetRoutes');
+const tradeSchemeRoutes = require('./routes/tradeSchemeRoutes');
 
 // Import Error Handler
 const { errorHandler } = require('./middleware/errorHandler');
@@ -180,6 +182,8 @@ app.use('/api/incentives', incentiveRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/beats', beatRoutes);
 app.use('/api/connectors/vyapar', vyaparRoutes);
+app.use('/api/rate-sheets', rateSheetRoutes);
+app.use('/api/schemes', tradeSchemeRoutes);
 
 // Serve built frontend static assets & SPA fallback (Express 5 compatible)
 const frontendDistPath = path.join(__dirname, '../frontend/dist');

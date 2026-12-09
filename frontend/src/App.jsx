@@ -37,6 +37,8 @@ const PurchaseOrderForm = lazy(() => import('./pages/PurchaseOrderForm'));
 const BeatPlanner = lazy(() => import('./pages/BeatPlanner'));
 const CreditAgingPage = lazy(() => import('./pages/CreditAgingPage'));
 const VyaparSyncConsole = lazy(() => import('./pages/VyaparSyncConsole'));
+const RateSheetManager = lazy(() => import('./pages/RateSheetManager'));
+const TradeSchemeManager = lazy(() => import('./pages/TradeSchemeManager'));
 
 function App() {
   useEffect(() => {
@@ -204,6 +206,18 @@ function App() {
           <Route path="/vyapar-sync" element={
             <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
               <VyaparSyncConsole />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/rate-sheets" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <RateSheetManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/schemes" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <TradeSchemeManager />
             </ProtectedRoute>
           } />
 

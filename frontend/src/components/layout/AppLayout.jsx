@@ -3,7 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingCart, FileText, Users, Package,
   BarChart2, Settings, ChevronLeft, ChevronRight, Bell,
-  Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck, RefreshCw
+  Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck, RefreshCw, Gift, Tags
 } from 'lucide-react';
 import api from '../../api/axios';
 
@@ -16,6 +16,8 @@ const NAV_ITEMS = [
   { label: 'Deliveries', icon: Truck, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/delivery' },
   { label: 'Analytics', icon: BarChart2, roles: ['Boss', 'Admin', 'Manager'], href: '/eod-report' },
   { label: 'Vyapar Sync', icon: RefreshCw, roles: ['Boss', 'Admin', 'Manager'], href: '/vyapar-sync' },
+  { label: 'Rate Sheets', icon: Tags, roles: ['Boss', 'Admin', 'Manager'], href: '/rate-sheets' },
+  { label: 'Trade Schemes', icon: Gift, roles: ['Boss', 'Admin', 'Manager'], href: '/schemes' },
   { label: 'Settings', icon: Settings, roles: ['Boss', 'Admin'], href: '/admin' },
 ];
 

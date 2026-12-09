@@ -16,6 +16,8 @@ import {
   Clock,
   MapPin,
   RefreshCw,
+  Gift,
+  Tags,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -225,6 +227,12 @@ const AdminDashboard = () => {
               </button>
               <button onClick={() => navigate('/vyapar-sync')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
                 <RefreshCw size={18} className="text-emerald-400" /> Vyapar Sync Console
+              </button>
+              <button onClick={() => navigate('/rate-sheets')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
+                <Tags size={18} className="text-indigo-400" /> Rate Sheets
+              </button>
+              <button onClick={() => navigate('/schemes')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
+                <Gift size={18} className="text-pink-400" /> Trade Schemes
               </button>
               <button onClick={() => navigate('/beats')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
                 <MapPin size={18} className="text-emerald-400" /> Field Beats

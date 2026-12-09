@@ -56,7 +56,7 @@ exports.createOrder = async (req, res) => {
   const clientSyncId = extractClientSyncId(req);
 
   try {
-    const { retailerId, items, deliveryInfo, paymentTerms, gpsCoordinates } = req.body || {};
+    const { retailerId, items, deliveryInfo, paymentTerms, gpsCoordinates, promoCode } = req.body || {};
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'Order items are required.' });
     }
@@ -75,7 +75,7 @@ exports.createOrder = async (req, res) => {
       }
     }
 
-    const { order, isOverLimit } = await createOrderAtomic({
+    const { order, isOverLimit, warnings = [] } = await createOrderAtomic({
       retailerId,
       salesmanId: req.user._id || req.user.id,
       actorId: req.user._id || req.user.id,
@@ -83,6 +83,7 @@ exports.createOrder = async (req, res) => {
       deliveryInfo,
       paymentTerms,
       gpsCoordinates,
+      promoCode,
       clientSyncId,
       ipAddress: req.ip,
     });
@@ -94,6 +95,7 @@ exports.createOrder = async (req, res) => {
       message: isOverLimit
         ? 'Order held for Manager Approval due to Credit Limit.'
         : 'Order placed and reserved.',
+      warnings,
       order,
     });
   } catch (error) {

@@ -17,6 +17,11 @@ import {
   getSyncStatusBadge,
   formatInrCurrency,
 } from '../src/utils/vyaparHelper.js';
+import {
+  PRICING_TIERS,
+  getBudgetUtilization,
+  getTierBadgeClass,
+} from '../src/utils/pricingHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -115,5 +120,29 @@ describe('Frontend Core: API Client & Route Guard Invariants', () => {
     const consoleSrc = fs.readFileSync(path.join(__dirname, '../src/pages/VyaparSyncConsole.jsx'), 'utf8');
     assert.doesNotMatch(consoleSrc, /window\.(alert|confirm|prompt)\(/);
     assert.match(consoleSrc, /ConfirmDialog/);
+  });
+
+  it('D1 pricingHelper calculates budget utilization and tier badge classes accurately', () => {
+    assert.deepEqual(PRICING_TIERS, ['Super Stockist', 'Distributor', 'Wholesaler', 'Retailer']);
+    assert.equal(getBudgetUtilization({ budgetUsed: 2500, budgetCap: 10000 }).pct, 25);
+    assert.equal(getBudgetUtilization({ budgetUsed: 2500, budgetCap: 10000 }).exceeded, false);
+    assert.equal(getBudgetUtilization({ budgetUsed: 12000, budgetCap: 10000 }).exceeded, true);
+    assert.equal(getBudgetUtilization({ budgetUsed: 500, budgetCap: null }).hasCap, false);
+    assert.match(getTierBadgeClass('Super Stockist'), /purple/);
+    assert.match(getTierBadgeClass('Retailer'), /slate/);
+  });
+
+  it('D1 RateSheetManager and TradeSchemeManager are routed with Title Case RBAC and zero browser dialogs', () => {
+    const appSrc = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+    assert.match(appSrc, /path="\/rate-sheets"/);
+    assert.match(appSrc, /path="\/schemes"/);
+
+    const rateSheetSrc = fs.readFileSync(path.join(__dirname, '../src/pages/RateSheetManager.jsx'), 'utf8');
+    assert.doesNotMatch(rateSheetSrc, /window\.(alert|confirm|prompt)\(/);
+    assert.match(rateSheetSrc, /ConfirmDialog/);
+
+    const schemeSrc = fs.readFileSync(path.join(__dirname, '../src/pages/TradeSchemeManager.jsx'), 'utf8');
+    assert.doesNotMatch(schemeSrc, /window\.(alert|confirm|prompt)\(/);
+    assert.match(schemeSrc, /ConfirmDialog/);
   });
 });

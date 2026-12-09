@@ -4,6 +4,11 @@ const Retailer = require('../models/Retailer');
 const Delivery = require('../models/Delivery');
 const InventoryTransaction = require('../models/InventoryTransaction');
 const AuditLog = require('../models/AuditLog');
+const TradeScheme = require('../models/TradeScheme');
+const {
+  evaluateCartPricingAndSchemes,
+  round2,
+} = require('./pricingAndSchemeService');
 const {
   assertValidOrderTransition,
   assertGenericStatusEndpointAllowed,
@@ -64,6 +69,7 @@ async function createOrderAtomic({
   gpsCoordinates = null,
   clientSyncId = null,
   discountOverride = null,
+  promoCode = '',
   ipAddress = '',
   sourceReason = 'Order Reserved',
   beforeCommit = null,
@@ -95,45 +101,76 @@ async function createOrderAtomic({
       throw err;
     }
 
-    const productIds = normalizedItems.map((item) => item.product);
-    const products = await Product.find({ _id: { $in: productIds } }).session(session || null);
-    const productMap = new Map(products.map((p) => [String(p._id), p]));
+    const hasExplicitDiscountOverride =
+      discountOverride !== null && Number.isFinite(Number(discountOverride)) && Number(discountOverride) >= 0;
 
-    if (productMap.size !== normalizedItems.length) {
-      const err = new Error('One or more products not found');
+    const evalRes = await evaluateCartPricingAndSchemes({
+      retailer,
+      normalizedItems,
+      paymentTerms: normalizedTerms,
+      promoCode: hasExplicitDiscountOverride ? '' : promoCode,
+      session,
+    });
+
+    if (!hasExplicitDiscountOverride && promoCode && evalRes.promoCodeError) {
+      const err = new Error(evalRes.promoCodeError);
       err.statusCode = 400;
       throw err;
     }
 
-    let grossTotal = 0;
+    const { productMap } = evalRes;
+    const warnings = [...evalRes.warnings];
     const orderItems = [];
 
-    for (const item of normalizedItems) {
-      const product = productMap.get(String(item.product));
+    for (const item of evalRes.pricedItems) {
+      const product = item.productDoc;
       if (product.inventory.stockCount < item.quantity) {
         const err = new Error(`Insufficient stock for ${product.name}`);
         err.statusCode = 400;
         throw err;
       }
-      const price = item.unitPrice !== undefined ? item.unitPrice : product.basePrice;
-      const subTotal = price * item.quantity;
-      grossTotal += subTotal;
       orderItems.push({
         product: product._id,
         quantity: item.quantity,
-        wholesalePriceAtTime: price,
-        subTotal,
-        locationSnap: product.inventory.physicalPath || 'Unassigned',
+        wholesalePriceAtTime: item.unitPrice,
+        subTotal: item.subTotal,
+        isFreeItem: false,
+        rateSheetApplied: item.rateSheetApplied || null,
+        locationSnap: item.locationSnap || 'Unassigned',
       });
     }
 
+    const grossTotal = evalRes.grossTotal;
+    let schemeDiscountAmt = 0;
+    let readyCashDiscountAmt = 0;
     let discountAmt = 0;
-    if (discountOverride !== null && Number.isFinite(Number(discountOverride)) && Number(discountOverride) >= 0) {
-      discountAmt = Number(discountOverride);
-    } else if (isReadyCash) {
-      discountAmt = (grossTotal * READY_CASH_DISCOUNT) / 100;
+    let appliedSchemes = [];
+    let pendingFreeItems = [];
+
+    if (hasExplicitDiscountOverride) {
+      discountAmt = round2(Number(discountOverride));
+    } else {
+      schemeDiscountAmt = evalRes.schemeDiscountTotal;
+      readyCashDiscountAmt = evalRes.readyCashDiscount;
+      discountAmt = evalRes.totalDiscount;
+      appliedSchemes = evalRes.appliedSchemes.map((s) => ({
+        schemeId: s.schemeId,
+        name: s.name,
+        type: s.type,
+        code: s.code || '',
+        discountAmount: s.discountAmount,
+        freeItems: (s.freeItems || []).map((fi) => ({
+          product: fi.product,
+          quantity: fi.quantity,
+          valuation: fi.valuation,
+        })),
+        schemeLiability: s.schemeLiability,
+        budgetExceeded: Boolean(s.budgetExceeded),
+      }));
+      pendingFreeItems = [...evalRes.freeItems];
     }
-    const netPayable = Math.max(0, grossTotal - discountAmt);
+
+    const netPayable = round2(Math.max(0, grossTotal - discountAmt));
 
     // Fix F-19: use nullish coalescing so explicit creditLimit: 0 is respected, and compare netPayable
     const currentDebt = Number(retailer.outstandingBalance ?? 0);
@@ -141,9 +178,12 @@ async function createOrderAtomic({
     const isOverLimit = isReadyCash ? false : (currentDebt + netPayable > limit);
 
     let finalStatus = 'Pending';
+    const reservedTxDocs = [];
+    const skippedFreeSchemeIds = new Set();
 
     if (!isOverLimit) {
-      for (const item of normalizedItems) {
+      // 1. Reserve paid items atomically (hard-fail 400 if insufficient stock)
+      for (const item of evalRes.pricedItems) {
         const updated = await Product.findOneAndUpdate(
           {
             _id: item.product,
@@ -163,8 +203,70 @@ async function createOrderAtomic({
             $inc: { 'inventory.stockCount': item.quantity },
           });
         });
+        reservedTxDocs.push({
+          productId: item.product,
+          quantity: -item.quantity,
+          reason: sourceReason,
+        });
+      }
+
+      // 2. Reserve free-SKU items atomically (skip with warning if free stock short)
+      for (const fi of pendingFreeItems) {
+        const updated = await Product.findOneAndUpdate(
+          {
+            _id: fi.product,
+            'inventory.stockCount': { $gte: fi.quantity },
+          },
+          { $inc: { 'inventory.stockCount': -fi.quantity } },
+          withSession(session, { new: true })
+        );
+        if (!updated) {
+          skippedFreeSchemeIds.add(String(fi.schemeId));
+          warnings.push(
+            `Skipped free SKU '${fi.productName}' (qty ${fi.quantity}) due to concurrent stock depletion.`
+          );
+          continue;
+        }
+        registerCompensation(async () => {
+          await Product.findByIdAndUpdate(fi.product, {
+            $inc: { 'inventory.stockCount': fi.quantity },
+          });
+        });
+        orderItems.push({
+          product: fi.product,
+          quantity: fi.quantity,
+          wholesalePriceAtTime: 0,
+          subTotal: 0,
+          isFreeItem: true,
+          rateSheetApplied: null,
+          locationSnap: fi.locationSnap || 'Unassigned',
+        });
+        reservedTxDocs.push({
+          productId: fi.product,
+          quantity: -fi.quantity,
+          reason: `${sourceReason} (Free Scheme SKU)`,
+        });
       }
       finalStatus = 'Processing';
+    } else {
+      // Pending credit-hold order attaches feasible free items for approval-time reservation
+      for (const fi of pendingFreeItems) {
+        orderItems.push({
+          product: fi.product,
+          quantity: fi.quantity,
+          wholesalePriceAtTime: 0,
+          subTotal: 0,
+          isFreeItem: true,
+          rateSheetApplied: null,
+          locationSnap: fi.locationSnap || 'Unassigned',
+        });
+      }
+    }
+
+    if (skippedFreeSchemeIds.size > 0) {
+      appliedSchemes = appliedSchemes.filter(
+        (s) => !(s.type === 'BUY_X_GET_Y' && skippedFreeSchemeIds.has(String(s.schemeId)))
+      );
     }
 
     const geoCheck = isValidCoordinate(gpsCoordinates)
@@ -178,6 +280,10 @@ async function createOrderAtomic({
       paymentTerms: normalizedTerms,
       totalOrderValue: grossTotal,
       discountApplied: discountAmt,
+      schemeDiscountApplied: schemeDiscountAmt,
+      readyCashDiscountApplied: readyCashDiscountAmt,
+      promoCodeUsed: !hasExplicitDiscountOverride && promoCode ? String(promoCode).trim().toUpperCase() : undefined,
+      appliedSchemes,
       netPayable,
       staffIncentiveAmount: netPayable * ((retailer.incentivePercentage || 0) / 100),
       status: finalStatus,
@@ -192,6 +298,31 @@ async function createOrderAtomic({
     registerCompensation(async () => {
       await Order.deleteOne({ _id: createdOrder._id });
     });
+
+    // Atomically increment TradeScheme.budgetUsed (soft-cap warning already flagged on appliedSchemes)
+    const schemeBudgetOps = appliedSchemes
+      .filter((s) => s.schemeId && Number(s.schemeLiability) > 0)
+      .map((s) => ({
+        updateOne: {
+          filter: { _id: s.schemeId },
+          update: { $inc: { budgetUsed: round2(s.schemeLiability) } },
+        },
+      }));
+    if (schemeBudgetOps.length > 0) {
+      await TradeScheme.bulkWrite(schemeBudgetOps, withSession(session));
+      registerCompensation(async () => {
+        await TradeScheme.bulkWrite(
+          appliedSchemes
+            .filter((s) => s.schemeId && Number(s.schemeLiability) > 0)
+            .map((s) => ({
+              updateOne: {
+                filter: { _id: s.schemeId },
+                update: { $inc: { budgetUsed: -round2(s.schemeLiability) } },
+              },
+            }))
+        );
+      });
+    }
 
     const retailerUpdate = {
       $set: { lastOrderDate: new Date() },
@@ -208,13 +339,13 @@ async function createOrderAtomic({
       });
     }
 
-    if (!isOverLimit) {
-      const txDocs = normalizedItems.map((item) => ({
-        productId: item.product,
+    if (!isOverLimit && reservedTxDocs.length > 0) {
+      const txDocs = reservedTxDocs.map((item) => ({
+        productId: item.productId,
         user: actorId || salesmanId,
         type: 'OUTWARD',
-        quantity: -item.quantity,
-        reason: sourceReason,
+        quantity: item.quantity,
+        reason: item.reason,
         referenceId: createdOrder._id.toString(),
       }));
       await InventoryTransaction.insertMany(txDocs, withSession(session));
@@ -224,26 +355,47 @@ async function createOrderAtomic({
       await beforeCommit({ session, order: createdOrder, isOverLimit, registerCompensation });
     }
 
-    await AuditLog.create(
-      [
-        {
-          action: isOverLimit ? 'ORDER_CREATED_PENDING_CREDIT' : 'ORDER_CREATED_RESERVED',
-          performedBy: actorId || salesmanId,
-          targetId: createdOrder._id.toString(),
-          details: {
-            retailerId,
-            paymentTerms: normalizedTerms,
-            netPayable,
-            status: finalStatus,
-            clientSyncId: clientSyncId || undefined,
-          },
-          ipAddress,
+    const auditEntries = [
+      {
+        action: isOverLimit ? 'ORDER_CREATED_PENDING_CREDIT' : 'ORDER_CREATED_RESERVED',
+        performedBy: actorId || salesmanId,
+        targetId: createdOrder._id.toString(),
+        details: {
+          retailerId,
+          paymentTerms: normalizedTerms,
+          netPayable,
+          schemeDiscountApplied: schemeDiscountAmt,
+          readyCashDiscountApplied: readyCashDiscountAmt,
+          appliedSchemeCount: appliedSchemes.length,
+          status: finalStatus,
+          clientSyncId: clientSyncId || undefined,
         },
-      ],
-      withSession(session)
-    );
+        ipAddress,
+      },
+    ];
 
-    return { order: createdOrder, isOverLimit };
+    const exceededSchemes = appliedSchemes.filter((s) => s.budgetExceeded);
+    if (exceededSchemes.length > 0) {
+      auditEntries.push({
+        action: 'SCHEME_BUDGET_EXCEEDED',
+        performedBy: actorId || salesmanId,
+        targetId: createdOrder._id.toString(),
+        details: {
+          orderId: createdOrder._id.toString(),
+          retailerId,
+          schemes: exceededSchemes.map((s) => ({
+            schemeId: s.schemeId,
+            name: s.name,
+            schemeLiability: s.schemeLiability,
+          })),
+        },
+        ipAddress,
+      });
+    }
+
+    await AuditLog.create(auditEntries, withSession(session));
+
+    return { order: createdOrder, isOverLimit, warnings };
   });
 }
 
@@ -495,6 +647,31 @@ async function cancelOrderAtomic({ orderId, reason, actorId, actorRole, ipAddres
       if (returnTxDocs.length > 0) {
         await InventoryTransaction.insertMany(returnTxDocs, withSession(session));
       }
+    }
+
+    // Release reserved TradeScheme.budgetUsed atomically on cancellation
+    const releaseSchemeOps = (order.appliedSchemes || [])
+      .filter((s) => s.schemeId && Number(s.schemeLiability) > 0)
+      .map((s) => ({
+        updateOne: {
+          filter: { _id: s.schemeId },
+          update: { $inc: { budgetUsed: -round2(s.schemeLiability) } },
+        },
+      }));
+    if (releaseSchemeOps.length > 0) {
+      await TradeScheme.bulkWrite(releaseSchemeOps, withSession(session));
+      registerCompensation(async () => {
+        await TradeScheme.bulkWrite(
+          (order.appliedSchemes || [])
+            .filter((s) => s.schemeId && Number(s.schemeLiability) > 0)
+            .map((s) => ({
+              updateOne: {
+                filter: { _id: s.schemeId },
+                update: { $inc: { budgetUsed: round2(s.schemeLiability) } },
+              },
+            }))
+        );
+      });
     }
 
     await AuditLog.create(

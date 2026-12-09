@@ -13,6 +13,8 @@ const OrderSchema = new mongoose.Schema({
     // Financials
     wholesalePriceAtTime: { type: Number, required: true }, // Locks price to prevent future changes affecting history
     subTotal: { type: Number, required: true },
+    isFreeItem: { type: Boolean, default: false },
+    rateSheetApplied: { type: mongoose.Schema.Types.ObjectId, ref: 'RateSheet', default: null },
     
     // --- NEW: WAREHOUSE SNAPSHOT ---
     // This string (e.g., "Zone 1 > Rack A") is saved when order is placed.
@@ -27,7 +29,24 @@ const OrderSchema = new mongoose.Schema({
     default: 'Credit',
   },
   totalOrderValue: { type: Number, required: true }, // Gross Total
-  discountApplied: { type: Number, default: 0 },     // Cash discount
+  discountApplied: { type: Number, default: 0 },     // Total discount (scheme + ready cash)
+  schemeDiscountApplied: { type: Number, default: 0 },
+  readyCashDiscountApplied: { type: Number, default: 0 },
+  promoCodeUsed: { type: String, trim: true, uppercase: true },
+  appliedSchemes: [{
+    schemeId: { type: mongoose.Schema.Types.ObjectId, ref: 'TradeScheme' },
+    name: { type: String },
+    type: { type: String },
+    code: { type: String },
+    discountAmount: { type: Number, default: 0 },
+    freeItems: [{
+      product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+      quantity: { type: Number, default: 0 },
+      valuation: { type: Number, default: 0 },
+    }],
+    schemeLiability: { type: Number, default: 0 },
+    budgetExceeded: { type: Boolean, default: false },
+  }],
   roundOffAmount: { type: Number, default: 0 },      // Exact paisa round-off (e.g. Vyapar Round_Off)
   netPayable: { type: Number, required: true },      // The actual bill amount
 
