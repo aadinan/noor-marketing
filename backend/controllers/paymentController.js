@@ -1,7 +1,11 @@
 const Payment = require('../models/Payment');
-const Retailer = require('../models/Retailer');
-const AuditLog = require('../models/AuditLog');
-const { runInTransaction, withSession } = require('../utils/transaction');
+const { runInTransaction } = require('../utils/transaction');
+const { getIstDayRange } = require('../utils/geofence');
+const {
+  recordPaymentInSession,
+  updatePaymentStatusAtomic,
+  getUnifiedCollectionTotals,
+} = require('../services/ledgerService');
 
 function extractClientSyncId(req) {
   const raw = req.body?.clientSyncId || req.headers?.['idempotency-key'];
@@ -35,47 +39,22 @@ exports.recordPayment = async (req, res) => {
 
     const numericAmount = Number(amount);
 
-    const { payment, retailer } = await runInTransaction(async (session) => {
-      const doc = {
-        retailer: retailerId,
+    const { payment, retailer } = await runInTransaction(async (session, { registerCompensation }) => {
+      return recordPaymentInSession({
+        session,
+        registerCompensation,
+        retailerId,
         collectedBy: req.user._id || req.user.id,
         amount: numericAmount,
-        method: String(method || 'CASH').toUpperCase(),
+        method: method || 'CASH',
         transactionReference,
         chequeDate,
         bankName,
         location,
         notes,
-      };
-      if (clientSyncId) {
-        doc.clientSyncId = clientSyncId;
-      }
-
-      const [createdPayment] = await Payment.create([doc], withSession(session));
-
-      const updatedRetailer = await Retailer.findByIdAndUpdate(
-        retailerId,
-        {
-          $inc: { outstandingBalance: -numericAmount },
-          $set: { 'metrics.lastPaymentDate': new Date() },
-        },
-        withSession(session, { new: true })
-      );
-
-      await AuditLog.create(
-        [
-          {
-            action: 'PAYMENT_RECORDED',
-            performedBy: req.user._id || req.user.id,
-            targetId: createdPayment._id.toString(),
-            details: { retailerId, amount: numericAmount, method: doc.method, clientSyncId: clientSyncId || undefined },
-            ipAddress: req.ip,
-          },
-        ],
-        withSession(session)
-      );
-
-      return { payment: createdPayment, retailer: updatedRetailer };
+        clientSyncId,
+        ipAddress: req.ip,
+      });
     });
 
     res.status(201).json({
@@ -100,53 +79,23 @@ exports.recordPayment = async (req, res) => {
   }
 };
 
-// @desc    Get Daily Collection Report for Salesman
+// @desc    Get Daily Collection Report for Salesman (IST day boundary, unified Payment + Collection ledger)
 // @route   GET /api/payments/eod-report
 exports.getEODReport = async (req, res) => {
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const todayEnd = new Date();
-  todayEnd.setHours(23, 59, 59, 999);
+  const { startUtc, endUtc, istDateKey } = getIstDayRange();
 
   try {
-    const matchQuery = { createdAt: { $gte: todayStart, $lte: todayEnd } };
-    if (req.user.role === 'Salesman') {
-      matchQuery.collectedBy = req.user._id;
-    }
-
-    const report = await Payment.aggregate([
-      { $match: matchQuery },
-      {
-        $lookup: {
-          from: 'retailers',
-          localField: 'retailer',
-          foreignField: '_id',
-          as: 'retailerInfo',
-        },
-      },
-      {
-        $group: {
-          _id: '$method',
-          totalAmount: { $sum: '$amount' },
-          count: { $sum: 1 },
-          transactions: {
-            $push: {
-              shop: { $ifNull: [{ $arrayElemAt: ['$retailerInfo.shopName', 0] }, '$retailer'] },
-              amount: '$amount',
-              ref: '$transactionReference',
-            },
-          },
-        },
-      },
-    ]);
-
-    const grandTotal = report.reduce((acc, curr) => acc + curr.totalAmount, 0);
+    const salesmanId = req.user.role === 'Salesman' ? (req.user._id || req.user.id) : null;
+    const { summary, grandTotal } = await getUnifiedCollectionTotals({
+      startDate: startUtc,
+      endDate: endUtc,
+      salesmanId,
+    });
 
     res.json({
-      date: new Date().toDateString(),
+      date: istDateKey,
       salesman: req.user.username,
-      summary: report,
+      summary,
       grandTotal,
     });
   } catch (error) {
@@ -175,47 +124,17 @@ exports.getPayments = async (req, res) => {
   }
 };
 
-// @desc    Update Payment Status atomically (reverses ledger balance on BOUNCED)
+// @desc    Update Payment Status atomically via strict Payment FSM (reverses balance on BOUNCED)
 // @route   PATCH /api/payments/:id/status
 exports.updatePaymentStatus = async (req, res) => {
   try {
     const { status, notes } = req.body || {};
-
-    const updatedPayment = await runInTransaction(async (session) => {
-      const payment = await Payment.findById(req.params.id).session(session || null);
-      if (!payment) {
-        const err = new Error('Payment not found');
-        err.statusCode = 404;
-        throw err;
-      }
-
-      const previousStatus = payment.status;
-      if (status === 'BOUNCED' && previousStatus !== 'BOUNCED') {
-        await Retailer.findByIdAndUpdate(
-          payment.retailer,
-          { $inc: { outstandingBalance: payment.amount } },
-          withSession(session)
-        );
-      }
-
-      payment.status = status;
-      if (notes) payment.notes = notes;
-      await payment.save(withSession(session));
-
-      await AuditLog.create(
-        [
-          {
-            action: 'PAYMENT_STATUS_UPDATED',
-            performedBy: req.user._id || req.user.id,
-            targetId: payment._id.toString(),
-            details: { from: previousStatus, to: status, amount: payment.amount },
-            ipAddress: req.ip,
-          },
-        ],
-        withSession(session)
-      );
-
-      return payment;
+    const updatedPayment = await updatePaymentStatusAtomic({
+      paymentId: req.params.id,
+      nextStatus: status,
+      notes,
+      actorId: req.user._id || req.user.id,
+      ipAddress: req.ip,
     });
 
     res.json({ success: true, payment: updatedPayment });

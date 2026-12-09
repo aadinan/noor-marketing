@@ -1,7 +1,5 @@
 const Order = require('../models/Order');
-const User = require('../models/User');
 const Retailer = require('../models/Retailer');
-const { assertValidOrderTransition } = require('../utils/orderStateMachine');
 const { getSafeNumberParam } = require('../utils/sanitizeQuery');
 
 // @desc    Get all Salesmen performance (Total sales per rep)
@@ -41,26 +39,6 @@ exports.getSalesmenPerformance = async (req, res) => {
     res.json({ success: true, data: performance });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// @desc    Update Order Status (Manager approving/packing an order)
-// @route   PUT /api/manager/orders/:id/status
-// @access  Private (Admin, Manager, Warehouse)
-exports.updateOrderStatus = async (req, res) => {
-  try {
-    const { status } = req.body || {}; // e.g., 'Packed' or 'Out for Delivery'
-    const order = await Order.findById(req.params.id);
-    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-
-    assertValidOrderTransition(order.status, status, req.user?.role);
-
-    order.status = status;
-    await order.save();
-
-    res.json({ success: true, message: `Order marked as ${status}`, order });
-  } catch (error) {
-    res.status(error.statusCode || 400).json({ success: false, message: error.message });
   }
 };
 

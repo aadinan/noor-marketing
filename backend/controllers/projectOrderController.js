@@ -1,7 +1,7 @@
 const ProjectOrder = require('../models/ProjectOrder');
 const Delivery = require('../models/Delivery');
-const Order = require('../models/Order'); // might need it if required
-const Product = require('../models/Product');
+const { createOrderAtomic } = require('../services/orderService');
+const { withSession } = require('../utils/transaction');
 const crypto = require('crypto');
 
 exports.createProjectQuotation = async (req, res) => {
@@ -139,46 +139,88 @@ exports.convertProjectToActiveOrder = async (req, res) => {
     if (project.quotationStatus !== 'APPROVED') {
       return res.status(400).json({ message: 'Only APPROVED quotations can be converted to active orders' });
     }
-    
-    project.orderStatus = 'ACTIVE';
-    await project.save();
-    
-    // Create warehouse delivery queue entries if needed. Since we have a Delivery model, maybe create an Order first?
-    // The instruction says "create warehouse delivery queue entries". We can create a dummy Order or just wait, we created Delivery model with `order` ref.
-    // I will create an Order then a Delivery.
-    
-    if (project.retailer) {
-      const orderItems = project.items.filter(i => i.product).map(i => ({
+    if (project.orderStatus === 'ACTIVE') {
+      return res.status(400).json({ message: 'Project Order is already active/converted' });
+    }
+
+    const catalogItems = (project.items || [])
+      .filter((i) => i.product)
+      .map((i) => ({
         product: i.product,
         quantity: i.quantity,
-        wholesalePriceAtTime: i.price,
-        subTotal: i.subTotal,
-        locationSnap: 'Project Site'
+        unitPrice: i.price,
       }));
-      
-      if (orderItems.length > 0) {
-        const order = await Order.create({
-          salesman: project.salesman,
-          retailer: project.retailer,
-          items: orderItems,
-          totalOrderValue: project.totalAmount,
-          discountApplied: 0,
-          netPayable: project.totalAmount,
-          staffIncentiveAmount: 0,
-          status: 'Processing'
-        });
-        
-        await Delivery.create({
-          order: order._id,
-          salesman: project.salesman,
-          retailer: project.retailer,
-          status: 'PENDING'
-        });
-      }
+
+    if (project.retailer && catalogItems.length > 0) {
+      const grossItems = catalogItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+      const discountAmt = Math.max(0, grossItems - Number(project.totalAmount || grossItems));
+      let updatedProject = null;
+
+      const { order, isOverLimit } = await createOrderAtomic({
+        retailerId: project.retailer,
+        salesmanId: project.salesman,
+        actorId: req.user._id || req.user.id,
+        items: catalogItems,
+        paymentTerms: req.body?.paymentTerms || 'Credit',
+        discountOverride: discountAmt,
+        ipAddress: req.ip,
+        sourceReason: `Converted from Project Order ${project.projectName}`,
+        beforeCommit: async ({ session, order: createdOrder, registerCompensation }) => {
+          updatedProject = await ProjectOrder.findOneAndUpdate(
+            { _id: project._id, quotationStatus: 'APPROVED', orderStatus: { $ne: 'ACTIVE' } },
+            { $set: { orderStatus: 'ACTIVE' } },
+            withSession(session, { new: true })
+          );
+          if (!updatedProject) {
+            const err = new Error('Project Order was already converted concurrently.');
+            err.statusCode = 409;
+            throw err;
+          }
+          registerCompensation(async () => {
+            await ProjectOrder.findByIdAndUpdate(project._id, {
+              $set: { orderStatus: project.orderStatus },
+            });
+          });
+
+          const [createdDelivery] = await Delivery.create(
+            [
+              {
+                order: createdOrder._id,
+                salesman: project.salesman,
+                retailer: project.retailer,
+                status: 'PENDING',
+              },
+            ],
+            withSession(session)
+          );
+          registerCompensation(async () => {
+            await Delivery.deleteOne({ _id: createdDelivery._id });
+          });
+        },
+      });
+
+      return res.json({
+        success: true,
+        requiresCreditApproval: isOverLimit,
+        message: isOverLimit
+          ? 'Project converted to Pending order (held for Credit Approval)'
+          : 'Project converted to active order',
+        data: updatedProject,
+        order,
+      });
     }
-    
-    res.json({ success: true, message: 'Project converted to active order', data: project });
+
+    const updatedProject = await ProjectOrder.findOneAndUpdate(
+      { _id: project._id, quotationStatus: 'APPROVED', orderStatus: { $ne: 'ACTIVE' } },
+      { $set: { orderStatus: 'ACTIVE' } },
+      { new: true }
+    );
+    if (!updatedProject) {
+      return res.status(409).json({ message: 'Project Order was already converted concurrently.' });
+    }
+
+    res.json({ success: true, message: 'Project converted to active order', data: updatedProject });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ message: err.message });
   }
 };

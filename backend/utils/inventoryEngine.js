@@ -3,9 +3,10 @@ const Product = require('../models/Product');
 
 /**
  * Pure ABC velocity & Dynamic Reorder Point (ROP) calculation for one product.
+ * Uses nullish coalescing (`??`) so explicit 0 values are preserved.
  */
 function classifyProductInventory(product, totalSold30d = 0) {
-  const dailySales = totalSold30d / 30;
+  const dailySales = (Number(totalSold30d) || 0) / 30;
 
   let classification = 'C';
   if (dailySales >= 1.0) classification = 'A';
@@ -13,15 +14,15 @@ function classifyProductInventory(product, totalSold30d = 0) {
   else if (dailySales > 0) classification = 'C';
   else classification = 'Dead';
 
-  const leadTime = product.metrics?.leadTimeDays || 7;
-  const safetyBuffer = product.metrics?.safetyStock || 5;
+  const leadTime = Number(product.metrics?.leadTimeDays ?? 7);
+  const safetyBuffer = Number(product.metrics?.safetyStock ?? 5);
   const reorderPoint = Math.ceil(dailySales * leadTime + safetyBuffer);
 
-  const stockCount = product.inventory?.stockCount || 0;
-  const maxCapacity = product.inventory?.maxCapacity || 500;
+  const stockCount = Number(product.inventory?.stockCount ?? 0);
+  const maxCapacity = Number(product.inventory?.maxCapacity ?? 500);
 
   let restockStatus = 'OK';
-  if (stockCount === 0) {
+  if (stockCount <= 0) {
     restockStatus = 'CRITICAL';
   } else if (stockCount <= reorderPoint && classification !== 'Dead') {
     restockStatus = 'LOW';
@@ -53,6 +54,7 @@ function classifyProductInventory(product, totalSold30d = 0) {
 /**
  * Runs ABC Velocity & Reorder Point analysis across all products using
  * 1 Order.aggregate + 1 Product.bulkWrite (eliminates N+1 query loop).
+ * Excludes Cancelled and Pending (unapproved credit-hold) orders.
  */
 const runInventoryAnalysis = async () => {
   const thirtyDaysAgo = new Date();
@@ -65,7 +67,7 @@ const runInventoryAnalysis = async () => {
       {
         $match: {
           createdAt: { $gte: thirtyDaysAgo },
-          status: { $ne: 'Cancelled' },
+          status: { $nin: ['Cancelled', 'Pending'] },
         },
       },
       { $unwind: '$items' },

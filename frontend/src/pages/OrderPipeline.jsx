@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../api/axios';
 import { toast } from 'react-toastify';
-import { CheckCircle, XCircle, Package, RefreshCw, FileText } from 'lucide-react';
+import { CheckCircle, XCircle, Package, RefreshCw, FileText, AlertTriangle } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -9,18 +9,56 @@ import InvoiceModal from '../components/InvoiceModal';
 
 const PIPELINE_STAGES = [
   { key: 'Pending', label: 'Booked', icon: '📋', color: 'bg-yellow-500', light: 'bg-yellow-50 border-yellow-200 text-yellow-700' },
-  { key: 'Processing', label: 'Credit Check', icon: '🔍', color: 'bg-blue-500', light: 'bg-blue-50 border-blue-200 text-blue-700' },
+  { key: 'Processing', label: 'Credit Approved', icon: '🔍', color: 'bg-blue-500', light: 'bg-blue-50 border-blue-200 text-blue-700' },
   { key: 'Packed', label: 'Packing', icon: '📦', color: 'bg-purple-500', light: 'bg-purple-50 border-purple-200 text-purple-700' },
   { key: 'Out for Delivery', label: 'Delivery', icon: '🚚', color: 'bg-orange-500', light: 'bg-orange-50 border-orange-200 text-orange-700' },
+  { key: 'Delivery Failed', label: 'Delivery Failed', icon: '⚠️', color: 'bg-rose-500', light: 'bg-rose-50 border-rose-200 text-rose-700' },
   { key: 'Delivered', label: 'Delivered', icon: '✅', color: 'bg-green-500', light: 'bg-green-50 border-green-200 text-green-700' },
 ];
 
+const CANCELLABLE_STAGES = ['Pending', 'Processing', 'Packed', 'Out for Delivery', 'Delivery Failed'];
+
+function readStoredUserRole() {
+  try {
+    const raw = localStorage.getItem('user');
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed?.role || 'Manager';
+  } catch {
+    return 'Manager';
+  }
+}
+
+function getPrimaryAction(orderStatus, userRole) {
+  if (orderStatus === 'Pending' && ['Boss', 'Manager', 'Admin'].includes(userRole)) {
+    return { nextStatus: 'Processing', label: 'Approve Credit', endpointType: 'approve' };
+  }
+  if (orderStatus === 'Processing' && ['Warehouse', 'Manager', 'Admin'].includes(userRole)) {
+    return { nextStatus: 'Packed', label: 'Mark Packed', endpointType: 'status' };
+  }
+  if (orderStatus === 'Packed' && ['Warehouse', 'Manager', 'Admin'].includes(userRole)) {
+    return { nextStatus: 'Out for Delivery', label: 'Dispatch', endpointType: 'status' };
+  }
+  if (orderStatus === 'Out for Delivery' && ['Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin'].includes(userRole)) {
+    return { nextStatus: 'Delivered', label: 'Mark Delivered', endpointType: 'status' };
+  }
+  if (orderStatus === 'Delivery Failed' && ['Warehouse', 'Manager', 'Admin'].includes(userRole)) {
+    return { nextStatus: 'Packed', label: 'Re-dispatch (Packed)', endpointType: 'status' };
+  }
+  return null;
+}
+
 const OrderPipeline = () => {
+  const userRole = readStoredUserRole();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeStage, setActiveStage] = useState(null);
   const [updating, setUpdating] = useState(null);
-  const [dialogState, setDialogState] = useState({ type: null, orderId: null, nextStatus: null });
+  const [dialogState, setDialogState] = useState({
+    type: null,
+    orderId: null,
+    nextStatus: null,
+    endpointType: 'status',
+  });
   const [invoiceOrderId, setInvoiceOrderId] = useState(null);
 
   const fetchOrders = useCallback(async () => {
@@ -52,11 +90,24 @@ const OrderPipeline = () => {
     return () => { active = false; };
   }, []);
 
-  const executeStatusChange = async (orderId, newStatus) => {
+  const executeStatusChange = async (orderId, newStatus, endpointType = 'status', reason = '') => {
     setUpdating(orderId);
     try {
-      await api.patch(`/orders/${orderId}/status`, { status: newStatus });
-      setOrders((prev) => prev.map((o) => (o._id === orderId ? { ...o, status: newStatus } : o)));
+      if (endpointType === 'approve') {
+        await api.put(`/orders/${orderId}/approve-credit`);
+      } else {
+        await api.patch(`/orders/${orderId}/status`, {
+          status: newStatus,
+          ...(reason ? { failureReason: reason } : {}),
+        });
+      }
+      setOrders((prev) =>
+        prev.map((o) =>
+          o._id === orderId
+            ? { ...o, status: newStatus, ...(reason ? { deliveryFailureReason: reason } : {}) }
+            : o
+        )
+      );
       toast.success(`Order moved to ${newStatus}`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Update failed');
@@ -79,19 +130,15 @@ const OrderPipeline = () => {
   };
 
   const handleDialogConfirm = async (inputValue) => {
-    const { type, orderId, nextStatus } = dialogState;
-    setDialogState({ type: null, orderId: null, nextStatus: null });
+    const { type, orderId, nextStatus, endpointType } = dialogState;
+    setDialogState({ type: null, orderId: null, nextStatus: null, endpointType: 'status' });
     if (type === 'status' && orderId && nextStatus) {
-      await executeStatusChange(orderId, nextStatus);
+      await executeStatusChange(orderId, nextStatus, endpointType);
+    } else if (type === 'delivery_failed' && orderId) {
+      await executeStatusChange(orderId, 'Delivery Failed', 'status', typeof inputValue === 'string' ? inputValue : '');
     } else if (type === 'cancel' && orderId && typeof inputValue === 'string') {
       await executeCancelOrder(orderId, inputValue);
     }
-  };
-
-  const getNextStatus = (currentStatus) => {
-    const stages = PIPELINE_STAGES.map((s) => s.key);
-    const idx = stages.indexOf(currentStatus);
-    return idx < stages.length - 1 ? stages[idx + 1] : null;
   };
 
   const filteredOrders = activeStage
@@ -103,11 +150,14 @@ const OrderPipeline = () => {
     return acc;
   }, {});
 
+  const canCancelRole = ['Boss', 'Manager', 'Admin'].includes(userRole);
+  const canMarkFailedRole = ['Salesman', 'Warehouse', 'Manager', 'Admin'].includes(userRole);
+
   if (loading) return <LoadingSpinner message="Loading order pipeline..." />;
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">
-      <Navbar role="Manager" title="Order Pipeline" />
+      <Navbar role={userRole} title="Order Pipeline" />
       <div className="p-4 md:p-6">
         <div className="flex justify-between items-center mb-6">
           <div>
@@ -158,7 +208,9 @@ const OrderPipeline = () => {
           <div className="space-y-3">
             {filteredOrders.map((order) => {
               const stage = PIPELINE_STAGES.find((s) => s.key === order.status);
-              const nextStatus = getNextStatus(order.status);
+              const primaryAction = getPrimaryAction(order.status, userRole);
+              const canCancel = canCancelRole && CANCELLABLE_STAGES.includes(order.status);
+              const canMarkFailed = canMarkFailedRole && order.status === 'Out for Delivery';
               const isUpdating = updating === order._id;
 
               return (
@@ -173,6 +225,11 @@ const OrderPipeline = () => {
                         <p className="text-xs text-gray-400">
                           {new Date(order.createdAt).toLocaleDateString('en-IN')} at {new Date(order.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                         </p>
+                        {order.deliveryFailureReason && order.status === 'Delivery Failed' && (
+                          <p className="text-xs text-rose-600 font-semibold mt-1">
+                            Failure reason: {order.deliveryFailureReason}
+                          </p>
+                        )}
                       </div>
                       <div className="text-right">
                         <p className="text-2xl font-black text-slate-800">₹{order.netPayable?.toLocaleString()}</p>
@@ -207,19 +264,50 @@ const OrderPipeline = () => {
                       >
                         <FileText size={15} /> Invoice
                       </button>
-                      {nextStatus && (
+                      {primaryAction && (
                         <button
-                          onClick={() => setDialogState({ type: 'status', orderId: order._id, nextStatus })}
+                          onClick={() =>
+                            setDialogState({
+                              type: 'status',
+                              orderId: order._id,
+                              nextStatus: primaryAction.nextStatus,
+                              endpointType: primaryAction.endpointType,
+                            })
+                          }
                           disabled={isUpdating}
                           className="flex-1 bg-green-600 hover:bg-green-700 text-white py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-75"
                         >
                           {isUpdating ? <RefreshCw size={14} className="animate-spin" /> : <CheckCircle size={14} />}
-                          → {PIPELINE_STAGES.find((s) => s.key === nextStatus)?.label}
+                          → {primaryAction.label}
                         </button>
                       )}
-                      {['Pending', 'Processing', 'Packed'].includes(order.status) && (
+                      {canMarkFailed && (
                         <button
-                          onClick={() => setDialogState({ type: 'cancel', orderId: order._id, nextStatus: null })}
+                          onClick={() =>
+                            setDialogState({
+                              type: 'delivery_failed',
+                              orderId: order._id,
+                              nextStatus: 'Delivery Failed',
+                              endpointType: 'status',
+                            })
+                          }
+                          disabled={isUpdating}
+                          className="bg-amber-50 hover:bg-amber-100 text-amber-700 px-3.5 py-2.5 rounded-xl font-bold text-sm border border-amber-200 flex items-center gap-1.5 transition disabled:opacity-75"
+                          title="Mark delivery failed / refused"
+                        >
+                          <AlertTriangle size={15} /> Failed
+                        </button>
+                      )}
+                      {canCancel && (
+                        <button
+                          onClick={() =>
+                            setDialogState({
+                              type: 'cancel',
+                              orderId: order._id,
+                              nextStatus: null,
+                              endpointType: 'cancel',
+                            })
+                          }
                           disabled={isUpdating}
                           className="bg-red-50 hover:bg-red-100 text-red-600 px-4 py-2.5 rounded-xl font-bold text-sm border border-red-100 transition disabled:opacity-75"
                           aria-label="Cancel order"
@@ -238,19 +326,37 @@ const OrderPipeline = () => {
 
       <ConfirmDialog
         isOpen={Boolean(dialogState.type)}
-        title={dialogState.type === 'cancel' ? 'Cancel Order' : 'Advance Order Stage'}
+        title={
+          dialogState.type === 'cancel'
+            ? 'Cancel Order'
+            : dialogState.type === 'delivery_failed'
+              ? 'Mark Delivery Failed'
+              : 'Advance Order Stage'
+        }
         message={
           dialogState.type === 'cancel'
             ? 'Provide a cancellation reason. Reserved stock and credit balance will be restored automatically.'
-            : `Move this order to "${dialogState.nextStatus}"?`
+            : dialogState.type === 'delivery_failed'
+              ? 'Record why delivery failed/was refused. Stock remains reserved for re-dispatch or cancellation.'
+              : `Move this order to "${dialogState.nextStatus}"?`
         }
-        confirmLabel={dialogState.type === 'cancel' ? 'Cancel Order' : 'Confirm Move'}
-        variant={dialogState.type === 'cancel' ? 'danger' : 'primary'}
-        requireInput={dialogState.type === 'cancel'}
-        inputLabel="Cancellation Reason"
-        inputPlaceholder="e.g. Retailer requested hold or out of stock"
+        confirmLabel={
+          dialogState.type === 'cancel'
+            ? 'Cancel Order'
+            : dialogState.type === 'delivery_failed'
+              ? 'Mark Failed'
+              : 'Confirm Move'
+        }
+        variant={dialogState.type === 'cancel' || dialogState.type === 'delivery_failed' ? 'danger' : 'primary'}
+        requireInput={dialogState.type === 'cancel' || dialogState.type === 'delivery_failed'}
+        inputLabel={dialogState.type === 'delivery_failed' ? 'Failure Reason' : 'Cancellation Reason'}
+        inputPlaceholder={
+          dialogState.type === 'delivery_failed'
+            ? 'e.g. Shop closed or customer refused delivery'
+            : 'e.g. Retailer requested hold or out of stock'
+        }
         onConfirm={handleDialogConfirm}
-        onCancel={() => setDialogState({ type: null, orderId: null, nextStatus: null })}
+        onCancel={() => setDialogState({ type: null, orderId: null, nextStatus: null, endpointType: 'status' })}
       />
 
       <InvoiceModal

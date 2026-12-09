@@ -3,8 +3,12 @@ const Product = require('../models/Product');
 const Retailer = require('../models/Retailer');
 const Quotation = require('../models/Quotation');
 const CreditRequest = require('../models/CreditRequest');
-const Payment = require('../models/Payment');
 const User = require('../models/User');
+const { getIstDayRange } = require('../utils/geofence');
+const {
+  getUnifiedCollectionTotals,
+  getUnifiedDailyCollectionSeries,
+} = require('../services/ledgerService');
 
 function formatDateKey(date) {
   const y = date.getFullYear();
@@ -37,44 +41,34 @@ function buildSevenDaySeries(orderRows = [], paymentRows = [], now = new Date())
 }
 
 /**
- * Executes 2 grouped aggregations (Order + Payment) instead of 14 per-day queries.
+ * Executes grouped Order + unified Payment/Collection aggregations instead of 14 per-day queries.
  */
 async function getSevenDayTrend() {
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 6);
-  startDate.setHours(0, 0, 0, 0);
+  const { startUtc } = getIstDayRange();
+  const startDate = new Date(startUtc.getTime() - 6 * 24 * 60 * 60 * 1000);
 
   const [orderRows, paymentRows] = await Promise.all([
     Order.aggregate([
-      { $match: { createdAt: { $gte: startDate }, status: { $ne: 'Cancelled' } } },
+      { $match: { createdAt: { $gte: startDate }, status: { $nin: ['Cancelled', 'Pending'] } } },
       {
         $group: {
-          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } },
           total: { $sum: '$netPayable' },
         },
       },
     ]),
-    Payment.aggregate([
-      { $match: { createdAt: { $gte: startDate } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
-          total: { $sum: '$amount' },
-        },
-      },
-    ]),
+    getUnifiedDailyCollectionSeries(startDate),
   ]);
 
   return buildSevenDaySeries(orderRows, paymentRows);
 }
 
-// @desc    Get Boss/Admin Dashboard Stats (single $facet for orders + parallelized KPIs)
+// @desc    Get Boss/Admin Dashboard Stats (single $facet for orders + unified ledger KPIs)
 // @route   GET /api/dashboard/boss
 // @access  Private (Boss, Admin)
 exports.getDashboardStats = async (req, res) => {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const { startUtc: today } = getIstDayRange();
 
     const thirtyDaysAgo = new Date(); thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     const sixtyDaysAgo = new Date(); sixtyDaysAgo.setDate(sixtyDaysAgo.getDate() - 60);
@@ -88,7 +82,7 @@ exports.getDashboardStats = async (req, res) => {
       graphData,
     ] = await Promise.all([
       Order.aggregate([
-        { $match: { status: { $ne: 'Cancelled' } } },
+        { $match: { status: { $nin: ['Cancelled', 'Pending'] } } },
         {
           $facet: {
             dailyStats: [
@@ -143,10 +137,7 @@ exports.getDashboardStats = async (req, res) => {
           },
         },
       ]),
-      Payment.aggregate([
-        { $match: { createdAt: { $gte: today } } },
-        { $group: { _id: null, totalCollected: { $sum: '$amount' } } },
-      ]),
+      getUnifiedCollectionTotals({ startDate: today }),
       Retailer.aggregate([
         { $group: { _id: null, outstanding: { $sum: '$outstandingBalance' } } },
       ]),
@@ -168,7 +159,7 @@ exports.getDashboardStats = async (req, res) => {
         revenue: dailyStats[0]?.totalRevenue || 0,
         incentivesOwed: dailyStats[0]?.totalIncentives || 0,
         orders: dailyStats[0]?.orderCount || 0,
-        collected: dailyCollections[0]?.totalCollected || 0,
+        collected: dailyCollections?.grandTotal || 0,
         outstandingDebts: totalDebts[0]?.outstanding || 0,
       },
       brands: brandStats,

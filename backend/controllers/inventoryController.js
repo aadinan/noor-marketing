@@ -118,7 +118,7 @@ exports.reconcileStockException = async (req, res) => {
 
         const reviewerId = req.user._id || req.user.id;
 
-        const result = await runInTransaction(async (session) => {
+        const result = await runInTransaction(async (session, { registerCompensation }) => {
             const exception = await StockException.findById(req.params.id).session(session || null);
             if (!exception) {
                 const err = new Error('Stock exception not found');
@@ -138,45 +138,80 @@ exports.reconcileStockException = async (req, res) => {
                 throw err;
             }
 
-            const previousStock = Number(product.inventory?.stockCount) || 0;
+            const previousStock = Number(product.inventory?.stockCount ?? 0);
             let newStock = previousStock;
+            let appliedDelta = 0;
+
+            const targetStatus = action === 'approve' ? 'APPROVED_ADJUSTMENT' : 'REJECTED';
+            const updatedException = await StockException.findOneAndUpdate(
+                { _id: exception._id, status: 'PENDING_REVIEW' },
+                {
+                    $set: {
+                        status: targetStatus,
+                        reviewedBy: reviewerId,
+                        reviewedAt: new Date(),
+                        resolutionNotes: String(resolutionNotes || '').slice(0, 500),
+                    },
+                },
+                withSession(session, { new: true })
+            );
+            if (!updatedException) {
+                const err = new Error('Stock exception was already resolved concurrently.');
+                err.statusCode = 409;
+                throw err;
+            }
+            registerCompensation(async () => {
+                await StockException.findByIdAndUpdate(exception._id, {
+                    $set: { status: 'PENDING_REVIEW' },
+                    $unset: { reviewedBy: 1, reviewedAt: 1 },
+                });
+            });
 
             if (action === 'approve') {
-                if (exception.actualCount < 0) {
-                    const err = new Error('Reconciled stock count cannot be negative');
+                // F-18: Apply relative discrepancy ($inc) with >= 0 guard instead of overwriting with stale actualCount
+                const discrepancy = Number(exception.discrepancy);
+                if (!Number.isFinite(discrepancy)) {
+                    const err = new Error('Invalid stock discrepancy value');
                     err.statusCode = 400;
                     throw err;
                 }
-                newStock = exception.actualCount;
-                const delta = newStock - previousStock;
+                appliedDelta = discrepancy;
 
-                await Product.findByIdAndUpdate(
-                    product._id,
-                    { $set: { 'inventory.stockCount': newStock } },
-                    withSession(session)
+                const filter = { _id: product._id };
+                if (discrepancy < 0) {
+                    filter['inventory.stockCount'] = { $gte: Math.abs(discrepancy) };
+                }
+
+                const updatedProduct = await Product.findOneAndUpdate(
+                    filter,
+                    { $inc: { 'inventory.stockCount': discrepancy } },
+                    withSession(session, { new: true })
                 );
+                if (!updatedProduct) {
+                    const err = new Error('Reconciliation would result in negative stock; please recount before approving.');
+                    err.statusCode = 400;
+                    throw err;
+                }
+                registerCompensation(async () => {
+                    await Product.findByIdAndUpdate(product._id, {
+                        $inc: { 'inventory.stockCount': -discrepancy },
+                    });
+                });
+
+                newStock = Number(updatedProduct.inventory?.stockCount ?? 0);
 
                 await InventoryTransaction.create(
                     [{
                         productId: product._id,
                         user: reviewerId,
                         type: 'ADJUSTMENT',
-                        quantity: delta,
+                        quantity: discrepancy,
                         reason: resolutionNotes || exception.notes || 'Stock Exception Reconciliation',
                         referenceId: String(exception._id),
                     }],
                     withSession(session)
                 );
-
-                exception.status = 'APPROVED_ADJUSTMENT';
-            } else {
-                exception.status = 'REJECTED';
             }
-
-            exception.reviewedBy = reviewerId;
-            exception.reviewedAt = new Date();
-            exception.resolutionNotes = String(resolutionNotes || '').slice(0, 500);
-            await exception.save(withSession(session));
 
             await AuditLog.create(
                 [{
@@ -191,18 +226,18 @@ exports.reconcileStockException = async (req, res) => {
                             stockCount: previousStock,
                         },
                         after: {
-                            status: exception.status,
+                            status: updatedException.status,
                             stockCount: newStock,
                         },
-                        discrepancy: newStock - previousStock,
-                        resolutionNotes: exception.resolutionNotes,
+                        discrepancy: appliedDelta,
+                        resolutionNotes: updatedException.resolutionNotes,
                     },
                     ipAddress: req.ip,
                 }],
                 withSession(session)
             );
 
-            return { exception, previousStock, newStock };
+            return { exception: updatedException, previousStock, newStock };
         });
 
         res.json({

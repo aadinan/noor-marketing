@@ -2,6 +2,7 @@ const Collection = require('../models/Collection');
 const Retailer = require('../models/Retailer');
 const AuditLog = require('../models/AuditLog');
 const { runInTransaction, withSession } = require('../utils/transaction');
+const { calculateNextAvgPaymentDays } = require('../services/ledgerService');
 
 // Configuration: How much can a Salesman discount without asking the Boss?
 const MAX_AUTO_DISCOUNT = 50;
@@ -93,13 +94,16 @@ exports.createCollection = async (req, res) => {
           else newTrustScore = 40;
         }
 
+        const now = new Date();
+        const nextAvgDays = calculateNextAvgPaymentDays(retailerDoc, now);
         retailerAfter = await Retailer.findByIdAndUpdate(
           clientId,
           {
             $inc: { outstandingBalance: -reduction },
             $set: {
-              'metrics.lastReviewDate': new Date(),
-              'metrics.lastPaymentDate': new Date(),
+              'metrics.lastReviewDate': now,
+              'metrics.lastPaymentDate': now,
+              'metrics.averagePaymentDays': nextAvgDays,
               'metrics.trustScore': newTrustScore,
             },
           },

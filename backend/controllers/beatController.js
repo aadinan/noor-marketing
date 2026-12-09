@@ -1,7 +1,7 @@
 const Retailer = require('../models/Retailer');
 const BeatCheckIn = require('../models/BeatCheckIn');
 const AuditLog = require('../models/AuditLog');
-const { evaluateGeofence, optimizeBeatRoute, isValidCoordinate } = require('../utils/geofence');
+const { evaluateGeofence, optimizeBeatRoute, isValidCoordinate, getIstDayRange } = require('../utils/geofence');
 
 // @desc    Get optimized daily beat route & check-in progress for today
 // @route   GET /api/beats/today
@@ -31,8 +31,7 @@ exports.getTodayBeat = async (req, res) => {
         .lean();
     }
 
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
+    const { startUtc: startOfDay } = getIstDayRange();
 
     const checkInFilter = { checkInAt: { $gte: startOfDay } };
     if (isSalesman) checkInFilter.salesman = userId;

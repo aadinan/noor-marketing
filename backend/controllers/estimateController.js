@@ -1,7 +1,7 @@
 const Estimate = require('../models/Estimate');
-const Order = require('../models/Order');
 const Product = require('../models/Product');
-const Retailer = require('../models/Retailer');
+const { createOrderAtomic } = require('../services/orderService');
+const { withSession } = require('../utils/transaction');
 
 exports.createEstimate = async (req, res) => {
   try {
@@ -141,63 +141,56 @@ exports.convertEstimateToOrder = async (req, res) => {
     if (estimate.status !== 'APPROVED') {
       return res.status(400).json({ message: 'Only APPROVED estimates can be converted' });
     }
-    
     if (!estimate.retailer) {
-       return res.status(400).json({ message: 'Retailer is required to convert to order' });
+      return res.status(400).json({ message: 'Retailer is required to convert to order' });
     }
-    
-    const productIds = estimate.items.map(i => i.product);
-    const products = await Product.find({ _id: { $in: productIds } });
-    
-    const productsToUpdate = [];
-    const orderItems = [];
-    
-    for (const item of estimate.items) {
-      const product = products.find(p => p._id.toString() === item.product.toString());
-      if (!product) return res.status(400).json({ message: `Product ${item.product} not found` });
-      
-      if (product.inventory.stockCount < item.quantity) {
-        return res.status(400).json({ message: `Insufficient stock for ${product.name}` });
-      }
-      
-      product.inventory.stockCount -= item.quantity;
-      productsToUpdate.push(product);
-      
-      orderItems.push({
-        product: product._id,
-        quantity: item.quantity,
-        wholesalePriceAtTime: item.price,
-        subTotal: item.subTotal,
-        locationSnap: product.inventory.physicalPath || 'Unassigned'
-      });
-    }
-    
-    await Promise.all(productsToUpdate.map(p => p.save()));
-    
-    const retailer = await Retailer.findById(estimate.retailer);
-    
-    const order = await Order.create({
-      salesman: estimate.salesman,
-      retailer: estimate.retailer,
-      items: orderItems,
-      totalOrderValue: estimate.totalAmount,
-      discountApplied: estimate.discountAmount,
-      netPayable: estimate.finalAmount,
-      staffIncentiveAmount: estimate.finalAmount * (retailer.incentivePercentage / 100 || 0),
-      status: 'Processing'
+
+    const conversionItems = estimate.items.map((item) => ({
+      product: item.product,
+      quantity: item.quantity,
+      unitPrice: item.price,
+    }));
+
+    let updatedEstimate = null;
+    const { order, isOverLimit } = await createOrderAtomic({
+      retailerId: estimate.retailer,
+      salesmanId: estimate.salesman,
+      actorId: req.user._id || req.user.id,
+      items: conversionItems,
+      paymentTerms: req.body?.paymentTerms || 'Credit',
+      discountOverride: Number(estimate.discountAmount || 0),
+      ipAddress: req.ip,
+      sourceReason: `Converted from Estimate ${estimate.estimateNumber}`,
+      beforeCommit: async ({ session, order: createdOrder, registerCompensation }) => {
+        updatedEstimate = await Estimate.findOneAndUpdate(
+          { _id: estimate._id, status: 'APPROVED' },
+          { $set: { status: 'CONVERTED', convertedSalesOrderId: createdOrder._id } },
+          withSession(session, { new: true })
+        );
+        if (!updatedEstimate) {
+          const err = new Error('Estimate was already converted concurrently.');
+          err.statusCode = 409;
+          throw err;
+        }
+        registerCompensation(async () => {
+          await Estimate.findByIdAndUpdate(estimate._id, {
+            $set: { status: 'APPROVED' },
+            $unset: { convertedSalesOrderId: 1 },
+          });
+        });
+      },
     });
-    
-    await Retailer.findByIdAndUpdate(estimate.retailer, {
-      $inc: { outstandingBalance: estimate.finalAmount },
-      lastOrderDate: new Date()
+
+    res.json({
+      success: true,
+      requiresCreditApproval: isOverLimit,
+      message: isOverLimit
+        ? 'Estimate converted to Pending order (held for Credit Approval)'
+        : 'Estimate converted to order successfully',
+      order,
+      estimate: updatedEstimate,
     });
-    
-    estimate.status = 'CONVERTED';
-    estimate.convertedSalesOrderId = order._id;
-    await estimate.save();
-    
-    res.json({ success: true, message: 'Estimate converted to order successfully', order, estimate });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ message: err.message });
   }
 };

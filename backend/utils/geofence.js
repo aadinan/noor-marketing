@@ -1,9 +1,12 @@
 /**
- * Pure Geofencing (Haversine) & Daily Beat Route Optimizer (Nearest-Neighbor).
+ * Pure Geofencing (Haversine), Daily Beat Route Optimizer (Nearest-Neighbor),
+ * and Asia/Kolkata (IST) EOD day-range utilities.
  */
 
 const EARTH_RADIUS_METERS = 6371000;
 const DEFAULT_GEOFENCE_RADIUS_METERS = 200;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function toRadians(deg) {
   return (deg * Math.PI) / 180;
@@ -11,6 +14,8 @@ function toRadians(deg) {
 
 function isValidCoordinate(coord) {
   if (!coord || typeof coord !== 'object') return false;
+  if (coord.lat === null || coord.lat === undefined || coord.lat === '') return false;
+  if (coord.lng === null || coord.lng === undefined || coord.lng === '') return false;
   const lat = Number(coord.lat);
   const lng = Number(coord.lng);
   return (
@@ -25,6 +30,7 @@ function isValidCoordinate(coord) {
 
 /**
  * Calculates great-circle distance in meters between two { lat, lng } points.
+ * Clamps Haversine intermediate `h` to [0, 1] to prevent antipodal NaN.
  */
 function haversineDistanceMeters(a, b) {
   if (!isValidCoordinate(a) || !isValidCoordinate(b)) {
@@ -38,7 +44,8 @@ function haversineDistanceMeters(a, b) {
 
   const sinLat = Math.sin(dLat / 2);
   const sinLng = Math.sin(dLng / 2);
-  const h = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  const rawH = sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
+  const h = Math.min(1, Math.max(0, rawH));
   const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 
   return Math.round(EARTH_RADIUS_METERS * c);
@@ -80,6 +87,30 @@ function evaluateGeofence(shopCoord, userCoord, radiusMeters = DEFAULT_GEOFENCE_
 }
 
 /**
+ * Computes the UTC start/end timestamps corresponding to 00:00:00.000 - 23:59:59.999
+ * in Asia/Kolkata (IST, UTC+05:30) for the given reference instant.
+ */
+function getIstDayRange(referenceDate = new Date()) {
+  const refMs = referenceDate instanceof Date ? referenceDate.getTime() : new Date(referenceDate).getTime();
+  const safeMs = Number.isFinite(refMs) ? refMs : Date.now();
+  const istShifted = new Date(safeMs + IST_OFFSET_MS);
+  const year = istShifted.getUTCFullYear();
+  const month = istShifted.getUTCMonth();
+  const day = istShifted.getUTCDate();
+
+  const startUtcMs = Date.UTC(year, month, day, 0, 0, 0, 0) - IST_OFFSET_MS;
+  const endUtcMs = startUtcMs + MS_PER_DAY - 1;
+
+  const istDateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+  return {
+    startUtc: new Date(startUtcMs),
+    endUtc: new Date(endUtcMs),
+    istDateKey,
+  };
+}
+
+/**
  * Greedy Nearest-Neighbor beat route ordering.
  * Retailers with valid gpsLocation are ordered by shortest hop from originCoord;
  * retailers without GPS coordinates are appended at the end sorted by outstandingBalance desc.
@@ -101,7 +132,6 @@ function optimizeBeatRoute(retailers = [], originCoord = null) {
   let current = isValidCoordinate(originCoord) ? originCoord : null;
 
   if (!current && remaining.length > 0) {
-    // Start with the highest-outstanding or earliest shop if no salesman origin provided
     remaining.sort((a, b) => (Number(b.outstandingBalance) || 0) - (Number(a.outstandingBalance) || 0));
     const first = remaining.shift();
     ordered.push({ ...first, distanceFromPreviousMeters: 0 });
@@ -144,5 +174,6 @@ module.exports = {
   isValidCoordinate,
   haversineDistanceMeters,
   evaluateGeofence,
+  getIstDayRange,
   optimizeBeatRoute,
 };

@@ -1,5 +1,26 @@
 const Retailer = require('../models/Retailer');
 const CreditRequest = require('../models/CreditRequest');
+const Order = require('../models/Order');
+
+async function loadOrdersByRetailer(retailers) {
+  const ids = retailers.map((r) => r._id).filter(Boolean);
+  if (ids.length === 0) return new Map();
+  const orders = await Order.find({
+    retailer: { $in: ids },
+    status: { $nin: ['Cancelled', 'Pending'] },
+  })
+    .select('retailer netPayable createdAt')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const map = new Map();
+  for (const o of orders) {
+    const key = String(o.retailer);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(o);
+  }
+  return map;
+}
 
 exports.requestLimitIncrease = async (req, res) => {
   try {
@@ -96,10 +117,11 @@ exports.getCreditAgingReport = async (req, res) => {
     const { buildWhatsAppDeepLink } = require('../utils/whatsappClient');
 
     const retailers = await Retailer.find({ outstandingBalance: { $gt: 0 } })
-      .select('shopName ownerName phoneNumber address outstandingBalance creditLimit creditFrozen lastOrderDate metrics createdAt')
+      .select('shopName ownerName phoneNumber address outstandingBalance creditLimit creditTermsDays creditFrozen lastOrderDate metrics createdAt')
       .lean();
 
-    const report = calculateCreditAging(retailers);
+    const ordersByRetailer = await loadOrdersByRetailer(retailers);
+    const report = calculateCreditAging(retailers, new Date(), ordersByRetailer);
     const enrichedRetailers = report.retailers.map((row) => {
       const reminderText = buildPaymentReminderMessage(row);
       return {
@@ -137,10 +159,11 @@ exports.sendCreditReminders = async (req, res) => {
     }
 
     const retailers = await Retailer.find(query)
-      .select('shopName ownerName phoneNumber address outstandingBalance creditLimit creditFrozen lastOrderDate metrics createdAt')
+      .select('shopName ownerName phoneNumber address outstandingBalance creditLimit creditTermsDays creditFrozen lastOrderDate metrics createdAt')
       .lean();
 
-    const { retailers: agedRows } = calculateCreditAging(retailers);
+    const ordersByRetailer = await loadOrdersByRetailer(retailers);
+    const { retailers: agedRows } = calculateCreditAging(retailers, new Date(), ordersByRetailer);
     const targets = agedRows.filter((row) =>
       Array.isArray(retailerIds) && retailerIds.length > 0
         ? true

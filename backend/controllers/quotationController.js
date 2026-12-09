@@ -1,7 +1,8 @@
 const Quotation = require('../models/Quotation');
-const Order = require('../models/Order');
 const Product = require('../models/Product');
 const AuditLog = require('../models/AuditLog');
+const { createOrderAtomic } = require('../services/orderService');
+const { withSession } = require('../utils/transaction');
 
 // CONFIG: Minimum Profit Margin % (e.g., 10%)
 const MIN_MARGIN_PERCENT = 10;
@@ -98,72 +99,76 @@ exports.approveQuotation = async (req, res) => {
   }
 };
 
-// 3. THE CONVERSION ENGINE (Quote -> Order)
+// 3. THE CONVERSION ENGINE (Quote -> Order) routed through orderService.js
 exports.convertQuoteToOrder = async (req, res) => {
   const { id } = req.params;
 
   try {
     const quote = await Quotation.findById(id);
-    if (!quote) return res.status(404).json({ message: "Quotation not found" });
+    if (!quote) return res.status(404).json({ message: 'Quotation not found' });
 
     if (req.user?.role === 'Salesman' && String(quote.salesman) !== String(req.user._id || req.user.id)) {
       return res.status(403).json({ message: 'Not authorized to convert this quotation' });
     }
 
-    // VALIDATION CHECKS
-    if (quote.status === 'CONVERTED') return res.status(400).json({ message: "Already converted!" });
+    if (quote.status === 'CONVERTED') return res.status(400).json({ message: 'Already converted!' });
     if (quote.status !== 'ACCEPTED' && quote.status !== 'APPROVED') {
-      return res.status(400).json({ message: "Quote must be Accepted by client first." });
+      return res.status(400).json({ message: 'Quote must be Accepted or Approved first.' });
     }
-    if (new Date() > quote.validUntil) return res.status(400).json({ message: "Quotation Expired!" });
-
-    const orderItems = [];
-
-    // A. STOCK CHECK & RESERVE (Flowchart: VerifyStock -> ReserveLock)
-    for (const item of quote.items) {
-      const product = await Product.findById(item.product);
-
-      if (product.inventory.stockCount < item.quantity) {
-        // FLOWCHART: Out of Stock -> Backorder (Return error for now)
-        return res.status(409).json({ message: `Insufficient stock for ${product.name}. Cannot convert.` });
-      }
-
-      // RESERVE STOCK NOW
-      product.inventory.stockCount -= item.quantity;
-      await product.save();
-
-      orderItems.push({
-        product: item.product,
-        quantity: item.quantity,
-        wholesalePriceAtTime: item.quotedPrice,
-        subTotal: item.subTotal
-      });
+    if (quote.validUntil && new Date() > quote.validUntil) {
+      return res.status(400).json({ message: 'Quotation Expired!' });
+    }
+    if (!quote.retailer) {
+      return res.status(400).json({ message: 'Retailer is required to convert quotation to an order.' });
     }
 
-    // B. CREATE ORDER DOCUMENT
-    const newOrder = await Order.create({
-      salesman: quote.salesman,
-      retailer: quote.retailer,
-      items: orderItems,
-      totalOrderValue: quote.grandTotal,
-      netPayable: quote.grandTotal,
-      status: 'Pending', // Ready for Packing
-      deliveryInfo: quote.deliveryInfo // Copy logistics info if it exists
+    const conversionItems = quote.items.map((item) => ({
+      product: item.product,
+      quantity: item.quantity,
+      unitPrice: item.quotedPrice,
+    }));
+
+    const { order, isOverLimit } = await createOrderAtomic({
+      retailerId: quote.retailer,
+      salesmanId: quote.salesman,
+      actorId: req.user._id || req.user.id,
+      items: conversionItems,
+      deliveryInfo: quote.deliveryInfo,
+      paymentTerms: req.body?.paymentTerms || 'Credit',
+      discountOverride: 0,
+      ipAddress: req.ip,
+      sourceReason: `Converted from Quotation ${quote.quotationNumber}`,
+      beforeCommit: async ({ session, order: createdOrder, registerCompensation }) => {
+        const updatedQuote = await Quotation.findOneAndUpdate(
+          { _id: quote._id, status: { $in: ['ACCEPTED', 'APPROVED'] } },
+          { $set: { status: 'CONVERTED', convertedOrderId: createdOrder._id } },
+          withSession(session, { new: true })
+        );
+        if (!updatedQuote) {
+          const err = new Error('Quotation was already converted concurrently.');
+          err.statusCode = 409;
+          throw err;
+        }
+        registerCompensation(async () => {
+          await Quotation.findByIdAndUpdate(quote._id, {
+            $set: { status: quote.status },
+            $unset: { convertedOrderId: 1 },
+          });
+        });
+      },
     });
-
-    // C. CLOSE QUOTATION
-    quote.status = 'CONVERTED';
-    quote.convertedOrderId = newOrder._id;
-    await quote.save();
 
     res.json({
       success: true,
-      message: "Quotation successfully converted to Order!",
-      orderId: newOrder._id
+      requiresCreditApproval: isOverLimit,
+      message: isOverLimit
+        ? 'Quotation converted to Pending order (held for Credit Approval).'
+        : 'Quotation successfully converted to Order!',
+      orderId: order._id,
+      order,
     });
-
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.statusCode || 500).json({ message: err.message });
   }
 };
 

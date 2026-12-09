@@ -5,14 +5,35 @@ const Order = require('../models/Order');
 const MIN_CREDIT_FLOOR = 5000;
 const MAX_CREDIT_CAP = 500000;
 const GRACE_PERIOD_DAYS = 30;
+const AMV_WINDOW_MONTHS = 3;
+const APPROVED_ORDER_STATUSES = ['Processing', 'Packed', 'Out for Delivery', 'Delivery Failed', 'Delivered'];
+
+/**
+ * Computes an exponentially smoothed averagePaymentDays metric when a payment is recorded.
+ */
+function computeUpdatedAveragePaymentDays(previousAvgDays, elapsedDays) {
+  const prev = Number.isFinite(Number(previousAvgDays)) ? Number(previousAvgDays) : 30;
+  const elapsed = Math.max(0, Math.min(365, Number(elapsedDays) || 0));
+  return Math.round(prev * 0.7 + elapsed * 0.3);
+}
 
 /**
  * Pure scientific credit limit formula (unit-testable without MongoDB).
  * Computes recommended credit limit from 3-month sales history and payment speed.
+ * Preserves manual credit limits (isManualLimit === true).
  */
 function computeRetailerCreditLimit(retailer, salesHistory = [], nowMs = Date.now()) {
+  if (retailer?.metrics?.isManualLimit) {
+    const preserved = retailer.metrics.manualLimitValue ?? retailer.creditLimit;
+    return {
+      newLimit: preserved,
+      averageMonthlySales: retailer.metrics?.averageMonthlySales || 0,
+      skippedReason: 'MANUAL_LIMIT',
+    };
+  }
+
   const createdMs = retailer.createdAt ? new Date(retailer.createdAt).getTime() : nowMs;
-  const shopAgeDays = (nowMs - createdMs) / (1000 * 60 * 60 * 24);
+  const shopAgeDays = Number.isFinite(createdMs) ? (nowMs - createdMs) / (1000 * 60 * 60 * 24) : GRACE_PERIOD_DAYS;
 
   if (shopAgeDays < GRACE_PERIOD_DAYS) {
     return {
@@ -23,8 +44,8 @@ function computeRetailerCreditLimit(retailer, salesHistory = [], nowMs = Date.no
   }
 
   const totalVolume = salesHistory.reduce((acc, curr) => acc + (Number(curr.monthlyTotal) || 0), 0);
-  const activeMonths = salesHistory.length || 1;
-  const AMV = totalVolume / activeMonths;
+  // Fixed 3-month denominator prevents single-month spike inflation
+  const AMV = totalVolume / AMV_WINDOW_MONTHS;
 
   const avgDays = retailer.metrics?.averagePaymentDays ?? 30;
 
@@ -46,7 +67,7 @@ function computeRetailerCreditLimit(retailer, salesHistory = [], nowMs = Date.no
 
   return {
     newLimit,
-    averageMonthlySales: AMV,
+    averageMonthlySales: Number(AMV.toFixed(2)),
     multiplier,
     skippedReason: null,
   };
@@ -57,16 +78,19 @@ function computeRetailerCreditLimit(retailer, salesHistory = [], nowMs = Date.no
  */
 async function recalculateCreditLimit(retailer) {
   if (!retailer || !retailer._id) return retailer?.creditLimit;
+  if (retailer.metrics?.isManualLimit) {
+    return retailer.metrics.manualLimitValue ?? retailer.creditLimit;
+  }
   try {
     const threeMonthsAgo = new Date();
-    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - AMV_WINDOW_MONTHS);
 
     const salesHistory = await Order.aggregate([
       {
         $match: {
           retailer: retailer._id,
           createdAt: { $gte: threeMonthsAgo },
-          status: { $ne: 'Cancelled' },
+          status: { $in: APPROVED_ORDER_STATUSES },
         },
       },
       {
@@ -98,21 +122,25 @@ async function recalculateCreditLimit(retailer) {
 }
 
 /**
- * Batched weekly evaluation across all active, non-frozen retailers.
+ * Batched weekly evaluation across all active, non-frozen, non-manual retailers.
  * Uses 1 Order.aggregate + 1 Retailer.bulkWrite (zero N+1 queries).
  */
 async function evaluateAllRetailers() {
   const threeMonthsAgo = new Date();
-  threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+  threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - AMV_WINDOW_MONTHS);
   const now = new Date();
 
   const [retailers, aggregatedSales] = await Promise.all([
-    Retailer.find({ isActive: { $ne: false }, creditFrozen: { $ne: true } }).lean(),
+    Retailer.find({
+      isActive: { $ne: false },
+      creditFrozen: { $ne: true },
+      'metrics.isManualLimit': { $ne: true },
+    }).lean(),
     Order.aggregate([
       {
         $match: {
           createdAt: { $gte: threeMonthsAgo },
-          status: { $ne: 'Cancelled' },
+          status: { $in: APPROVED_ORDER_STATUSES },
         },
       },
       {
@@ -179,7 +207,9 @@ const runCreditEngine = () => {
 };
 
 runCreditEngine.computeRetailerCreditLimit = computeRetailerCreditLimit;
+runCreditEngine.computeUpdatedAveragePaymentDays = computeUpdatedAveragePaymentDays;
 runCreditEngine.recalculateCreditLimit = recalculateCreditLimit;
 runCreditEngine.evaluateAllRetailers = evaluateAllRetailers;
+runCreditEngine.APPROVED_ORDER_STATUSES = APPROVED_ORDER_STATUSES;
 
 module.exports = runCreditEngine;

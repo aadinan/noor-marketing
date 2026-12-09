@@ -21,6 +21,11 @@ const OrderSchema = new mongoose.Schema({
   }],
 
   // --- 3. MONEY MATTERS ---
+  paymentTerms: {
+    type: String,
+    enum: ['Credit', 'Ready Cash'],
+    default: 'Credit',
+  },
   totalOrderValue: { type: Number, required: true }, // Gross Total
   discountApplied: { type: Number, default: 0 },     // Cash discount
   netPayable: { type: Number, required: true },      // The actual bill amount
@@ -31,15 +36,17 @@ const OrderSchema = new mongoose.Schema({
   // --- 5. LOGISTICS STATUS ---
   status: { 
     type: String, 
-    enum: ['Pending', 'Processing', 'Packed', 'Out for Delivery', 'Delivered', 'Cancelled'],
+    enum: ['Pending', 'Processing', 'Packed', 'Out for Delivery', 'Delivery Failed', 'Delivered', 'Cancelled'],
     default: 'Pending',
     index: true // Indexed for fast dashboard filtering
   },
 
-  // --- 6. APPROVAL TRACKING ---
+  // --- 6. APPROVAL & FAILURE TRACKING ---
   approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   cancellationReason: { type: String },
+  deliveryFailureReason: { type: String },
+  failedDeliveryAt: { type: Date },
   geofenceVerified: { type: Boolean, default: false },
 
   // --- 7. RECEIPT ---

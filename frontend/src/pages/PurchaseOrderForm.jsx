@@ -169,7 +169,13 @@ const PurchaseOrderForm = () => {
             ) : (
               purchaseOrders.map((po) => {
                 const id = po._id || po.id;
-                const isPending = ['DRAFT', 'ORDERED', 'PENDING'].includes(po.status);
+                const isReceivable = ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(po.status);
+                const badgeClass =
+                  po.status === 'CANCELLED'
+                    ? 'bg-[#FFF1F2] text-[#E11D48]'
+                    : isReceivable
+                      ? 'bg-[#FFF7ED] text-[#EA580C]'
+                      : 'bg-[#F0FDF4] text-[#0D9488]';
                 
                 return (
                   <div key={id} className="bg-white border border-[#E2E8F0] rounded-xl p-4 shadow-sm">
@@ -178,7 +184,7 @@ const PurchaseOrderForm = () => {
                         <h3 className="font-bold text-[#111827] font-mono">{po.poNumber}</h3>
                         <p className="text-sm font-medium text-[#6B7280]">{po.supplier?.name || po.supplierName || 'Supplier'}</p>
                       </div>
-                      <span className={`text-[10px] px-2 py-1 rounded-full font-bold uppercase ${isPending ? 'bg-[#FFF7ED] text-[#EA580C]' : 'bg-[#F0FDF4] text-[#0D9488]'}`}>
+                      <span className={`text-[10px] px-2 py-1 rounded-full font-bold uppercase ${badgeClass}`}>
                         {po.status}
                       </span>
                     </div>
@@ -196,7 +202,7 @@ const PurchaseOrderForm = () => {
                       </div>
                     </div>
 
-                    {isPending && (
+                    {isReceivable && (
                       <div className="pt-2 border-t border-[#E2E8F0]">
                         <button 
                           onClick={() => handleReceive(id)}

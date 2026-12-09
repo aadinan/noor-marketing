@@ -23,6 +23,7 @@ const RetailerSchema = new mongoose.Schema({
   // --- FINANCIALS ---
   outstandingBalance: { type: Number, default: 0 },
   creditLimit: { type: Number, default: 10000 },
+  creditTermsDays: { type: Number, default: 30 },
 
   // --- STATUS ---
   isActive: { type: Boolean, default: true },
@@ -48,7 +49,9 @@ const RetailerSchema = new mongoose.Schema({
     averageMonthlySales: { type: Number, default: 0 },
     trustScore: { type: Number, default: 80 },
     lastPaymentDate: { type: Date },
-    lastReviewDate: { type: Date }
+    lastReviewDate: { type: Date },
+    isManualLimit: { type: Boolean, default: false },
+    manualLimitValue: { type: Number, default: null }
   }
 
 }, { timestamps: true });

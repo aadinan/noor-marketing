@@ -18,7 +18,7 @@ const PurchaseOrderSchema = new mongoose.Schema({
   
   status: { 
     type: String, 
-    enum: ['DRAFT', 'SENT', 'PARTIAL', 'COMPLETED', 'CANCELLED'], 
+    enum: ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED', 'COMPLETED', 'CANCELLED'], 
     default: 'DRAFT' 
   },
   

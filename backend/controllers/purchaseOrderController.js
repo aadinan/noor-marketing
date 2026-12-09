@@ -4,7 +4,34 @@ const InventoryTransaction = require('../models/InventoryTransaction');
 const AuditLog = require('../models/AuditLog');
 const { runInTransaction, withSession } = require('../utils/transaction');
 
-const ALLOWED_PO_STATUSES = ['DRAFT', 'ORDERED', 'PARTIAL_RECEIVED', 'COMPLETED', 'CANCELLED'];
+const ALLOWED_PO_STATUSES = ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED', 'COMPLETED', 'CANCELLED'];
+
+const PO_TRANSITIONS = Object.freeze({
+  DRAFT: Object.freeze(['ORDERED', 'PARTIALLY_RECEIVED', 'COMPLETED', 'CANCELLED']),
+  ORDERED: Object.freeze(['PARTIALLY_RECEIVED', 'COMPLETED', 'CANCELLED']),
+  PARTIALLY_RECEIVED: Object.freeze(['PARTIALLY_RECEIVED', 'COMPLETED', 'CANCELLED']),
+  COMPLETED: Object.freeze([]),
+  CANCELLED: Object.freeze([]),
+});
+
+function assertValidPoTransition(currentStatus, nextStatus) {
+  if (!ALLOWED_PO_STATUSES.includes(nextStatus)) {
+    const err = new Error(`Invalid PO status: ${nextStatus}`);
+    err.statusCode = 400;
+    throw err;
+  }
+  const allowed = PO_TRANSITIONS[currentStatus];
+  if (!allowed || !allowed.includes(nextStatus)) {
+    const err = new Error(`Invalid PO status transition: ${currentStatus} -> ${nextStatus}`);
+    err.statusCode = 400;
+    throw err;
+  }
+  return true;
+}
+
+exports.ALLOWED_PO_STATUSES = ALLOWED_PO_STATUSES;
+exports.PO_TRANSITIONS = PO_TRANSITIONS;
+exports.assertValidPoTransition = assertValidPoTransition;
 
 // @desc    Create a new Purchase Order (supports both { product, orderedQty } and { productId, qty, cost })
 // @route   POST /api/purchase-orders (and /api/suppliers/purchase-orders)
@@ -105,23 +132,25 @@ exports.getPurchaseOrderById = async (req, res) => {
   }
 };
 
-// @desc    Update PO status
+// @desc    Update PO status (enforces PO FSM)
 // @route   PUT /api/purchase-orders/:id/status
 exports.updatePurchaseOrderStatus = async (req, res) => {
   try {
     const { status } = req.body || {};
-    if (!ALLOWED_PO_STATUSES.includes(status)) {
-      return res.status(400).json({ success: false, message: `Invalid PO status: ${status}` });
-    }
-    const po = await PurchaseOrder.findByIdAndUpdate(
-      req.params.id,
-      { status },
+    const existing = await PurchaseOrder.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, message: 'PO not found' });
+
+    assertValidPoTransition(existing.status, status);
+
+    const po = await PurchaseOrder.findOneAndUpdate(
+      { _id: existing._id, status: existing.status },
+      { $set: { status } },
       { new: true, runValidators: true }
     );
-    if (!po) return res.status(404).json({ success: false, message: 'PO not found' });
+    if (!po) return res.status(409).json({ success: false, message: 'PO status modified concurrently; please retry.' });
     res.json({ success: true, po });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 
@@ -129,18 +158,36 @@ exports.updatePurchaseOrderStatus = async (req, res) => {
 // @route   PUT /api/purchase-orders/:id/receive
 exports.receivePurchaseOrder = async (req, res) => {
   try {
-    const result = await runInTransaction(async (session) => {
+    const result = await runInTransaction(async (session, { registerCompensation }) => {
       const po = await PurchaseOrder.findById(req.params.id).session(session || null);
       if (!po) {
         const err = new Error('PO not found');
         err.statusCode = 404;
         throw err;
       }
-      if (po.status === 'COMPLETED') {
-        const err = new Error('PO already received');
+      if (po.status === 'COMPLETED' || po.status === 'CANCELLED') {
+        const err = new Error(`Cannot receive PO in terminal status ${po.status}`);
         err.statusCode = 400;
         throw err;
       }
+      assertValidPoTransition(po.status, 'COMPLETED');
+
+      const updatedPo = await PurchaseOrder.findOneAndUpdate(
+        { _id: po._id, status: { $nin: ['COMPLETED', 'CANCELLED'] } },
+        { $set: { status: 'COMPLETED', receivedDate: new Date() } },
+        withSession(session, { new: true })
+      );
+      if (!updatedPo) {
+        const err = new Error('PO was already received or cancelled concurrently.');
+        err.statusCode = 409;
+        throw err;
+      }
+      registerCompensation(async () => {
+        await PurchaseOrder.findByIdAndUpdate(po._id, {
+          $set: { status: po.status },
+          $unset: { receivedDate: 1 },
+        });
+      });
 
       const productBulkOps = po.items.map((item) => ({
         updateOne: {
@@ -151,11 +198,16 @@ exports.receivePurchaseOrder = async (req, res) => {
 
       if (productBulkOps.length > 0) {
         await Product.bulkWrite(productBulkOps, withSession(session));
+        registerCompensation(async () => {
+          const revertOps = po.items.map((item) => ({
+            updateOne: {
+              filter: { _id: item.product },
+              update: { $inc: { 'inventory.stockCount': -item.orderedQty } },
+            },
+          }));
+          await Product.bulkWrite(revertOps);
+        });
       }
-
-      po.status = 'COMPLETED';
-      po.receivedDate = new Date();
-      await po.save(withSession(session));
 
       const txDocs = po.items.map((item) => ({
         productId: item.product,
@@ -183,7 +235,7 @@ exports.receivePurchaseOrder = async (req, res) => {
         withSession(session)
       );
 
-      return po;
+      return updatedPo;
     });
 
     res.json({ success: true, message: 'Purchase Order received and stock updated', data: result });
@@ -195,26 +247,44 @@ exports.receivePurchaseOrder = async (req, res) => {
 // @desc    Receive itemized stock inward batch with optional cost/MRP price updates
 // @route   POST /api/purchase-orders/receive (and /api/suppliers/purchase-orders/receive)
 exports.receiveStockBatch = async (req, res) => {
-  const { poId, receivedItems } = req.body || {};
+  const { poId, receivedItems, partial = false } = req.body || {};
   if (!poId || !Array.isArray(receivedItems) || receivedItems.length === 0) {
     return res.status(400).json({ success: false, message: 'poId and non-empty receivedItems are required.' });
   }
 
   try {
-    await runInTransaction(async (session) => {
+    await runInTransaction(async (session, { registerCompensation }) => {
       const po = await PurchaseOrder.findById(poId).session(session || null);
       if (!po) {
         const err = new Error('PO Not Found');
         err.statusCode = 404;
         throw err;
       }
-      if (po.status === 'COMPLETED') {
-        const err = new Error('PO already received');
+      if (po.status === 'COMPLETED' || po.status === 'CANCELLED') {
+        const err = new Error(`Cannot receive stock for PO in terminal status ${po.status}`);
         err.statusCode = 400;
         throw err;
       }
 
+      const targetStatus = partial ? 'PARTIALLY_RECEIVED' : 'COMPLETED';
+      assertValidPoTransition(po.status, targetStatus);
+
+      const updatedPo = await PurchaseOrder.findOneAndUpdate(
+        { _id: po._id, status: { $nin: ['COMPLETED', 'CANCELLED'] } },
+        { $set: { status: targetStatus, receivedDate: new Date() } },
+        withSession(session, { new: true })
+      );
+      if (!updatedPo) {
+        const err = new Error('PO was already completed or cancelled concurrently.');
+        err.statusCode = 409;
+        throw err;
+      }
+      registerCompensation(async () => {
+        await PurchaseOrder.findByIdAndUpdate(po._id, { $set: { status: po.status } });
+      });
+
       const productBulkOps = [];
+      const revertBulkOps = [];
       const txDocs = [];
 
       for (const item of receivedItems) {
@@ -236,6 +306,12 @@ exports.receiveStockBatch = async (req, res) => {
         productBulkOps.push({
           updateOne: { filter: { _id: item.productId }, update },
         });
+        revertBulkOps.push({
+          updateOne: {
+            filter: { _id: item.productId },
+            update: { $inc: { 'inventory.stockCount': -qty } },
+          },
+        });
 
         txDocs.push({
           productId: item.productId,
@@ -249,14 +325,13 @@ exports.receiveStockBatch = async (req, res) => {
 
       if (productBulkOps.length > 0) {
         await Product.bulkWrite(productBulkOps, withSession(session));
+        registerCompensation(async () => {
+          await Product.bulkWrite(revertBulkOps);
+        });
       }
       if (txDocs.length > 0) {
         await InventoryTransaction.insertMany(txDocs, withSession(session));
       }
-
-      po.status = 'COMPLETED';
-      po.receivedDate = new Date();
-      await po.save(withSession(session));
     });
 
     res.json({ success: true, message: 'Stock Inward Successful. Prices Updated.' });

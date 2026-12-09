@@ -1,0 +1,656 @@
+const Order = require('../models/Order');
+const Product = require('../models/Product');
+const Retailer = require('../models/Retailer');
+const Delivery = require('../models/Delivery');
+const InventoryTransaction = require('../models/InventoryTransaction');
+const AuditLog = require('../models/AuditLog');
+const {
+  assertValidOrderTransition,
+  assertGenericStatusEndpointAllowed,
+  STOCK_RESERVED_STATUSES,
+} = require('../utils/orderStateMachine');
+const { runInTransaction, withSession } = require('../utils/transaction');
+const { evaluateGeofence, isValidCoordinate } = require('../utils/geofence');
+const { recordPaymentInSession } = require('./ledgerService');
+
+const READY_CASH_DISCOUNT = 2.0;
+
+/**
+ * Pure helper: normalizes and aggregates duplicate product lines in an order payload.
+ * Preserves optional unitPrice override when converting quotations/estimates/projects.
+ */
+function aggregateOrderItems(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return [];
+  }
+  const byProduct = new Map();
+  for (const item of rawItems) {
+    const productId = String(item?.product || item?.productId || item?.id || '').trim();
+    const quantity = Number(item?.quantity ?? item?.qty);
+    if (!productId || !Number.isFinite(quantity) || quantity <= 0) {
+      const err = new Error('Each order item must have a valid product ID and positive quantity.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const unitPriceRaw = item?.unitPrice ?? item?.quotedPrice ?? item?.price;
+    const unitPrice = unitPriceRaw !== undefined && Number.isFinite(Number(unitPriceRaw))
+      ? Number(unitPriceRaw)
+      : undefined;
+
+    const existing = byProduct.get(productId);
+    if (existing) {
+      existing.quantity += quantity;
+    } else {
+      const entry = { product: productId, quantity };
+      if (unitPrice !== undefined) entry.unitPrice = unitPrice;
+      byProduct.set(productId, entry);
+    }
+  }
+  return Array.from(byProduct.values());
+}
+
+/**
+ * Atomically creates an Order with credit checks, Ready Cash bypass, atomic $gte stock
+ * reservation, retailer balance update, inventory ledger, and optional in-tx callback
+ * (used by quotation, estimate, and project-order conversions).
+ */
+async function createOrderAtomic({
+  retailerId,
+  salesmanId,
+  actorId,
+  items,
+  deliveryInfo,
+  paymentTerms = 'Credit',
+  gpsCoordinates = null,
+  clientSyncId = null,
+  discountOverride = null,
+  ipAddress = '',
+  sourceReason = 'Order Reserved',
+  beforeCommit = null,
+}) {
+  const normalizedItems = aggregateOrderItems(items);
+  if (normalizedItems.length === 0) {
+    const err = new Error('Order items are required.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const normalizedTerms = paymentTerms === 'Ready Cash' ? 'Ready Cash' : 'Credit';
+  const isReadyCash = normalizedTerms === 'Ready Cash';
+
+  return runInTransaction(async (session, { registerCompensation }) => {
+    const retailer = await Retailer.findById(retailerId).session(session || null);
+    if (!retailer) {
+      const err = new Error('Retailer not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    // Ready Cash bypasses both creditFrozen and creditLimit; Credit orders are blocked if frozen
+    if (!isReadyCash && retailer.creditFrozen) {
+      const err = new Error(
+        `Credit is frozen for ${retailer.shopName}${retailer.freezeReason ? `: ${retailer.freezeReason}` : ''}.`
+      );
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const productIds = normalizedItems.map((item) => item.product);
+    const products = await Product.find({ _id: { $in: productIds } }).session(session || null);
+    const productMap = new Map(products.map((p) => [String(p._id), p]));
+
+    if (productMap.size !== normalizedItems.length) {
+      const err = new Error('One or more products not found');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    let grossTotal = 0;
+    const orderItems = [];
+
+    for (const item of normalizedItems) {
+      const product = productMap.get(String(item.product));
+      if (product.inventory.stockCount < item.quantity) {
+        const err = new Error(`Insufficient stock for ${product.name}`);
+        err.statusCode = 400;
+        throw err;
+      }
+      const price = item.unitPrice !== undefined ? item.unitPrice : product.basePrice;
+      const subTotal = price * item.quantity;
+      grossTotal += subTotal;
+      orderItems.push({
+        product: product._id,
+        quantity: item.quantity,
+        wholesalePriceAtTime: price,
+        subTotal,
+        locationSnap: product.inventory.physicalPath || 'Unassigned',
+      });
+    }
+
+    let discountAmt = 0;
+    if (discountOverride !== null && Number.isFinite(Number(discountOverride)) && Number(discountOverride) >= 0) {
+      discountAmt = Number(discountOverride);
+    } else if (isReadyCash) {
+      discountAmt = (grossTotal * READY_CASH_DISCOUNT) / 100;
+    }
+    const netPayable = Math.max(0, grossTotal - discountAmt);
+
+    // Fix F-19: use nullish coalescing so explicit creditLimit: 0 is respected, and compare netPayable
+    const currentDebt = Number(retailer.outstandingBalance ?? 0);
+    const limit = Number(retailer.creditLimit ?? 50000);
+    const isOverLimit = isReadyCash ? false : (currentDebt + netPayable > limit);
+
+    let finalStatus = 'Pending';
+
+    if (!isOverLimit) {
+      for (const item of normalizedItems) {
+        const updated = await Product.findOneAndUpdate(
+          {
+            _id: item.product,
+            'inventory.stockCount': { $gte: item.quantity },
+          },
+          { $inc: { 'inventory.stockCount': -item.quantity } },
+          withSession(session, { new: true })
+        );
+        if (!updated) {
+          const productName = productMap.get(String(item.product))?.name || item.product;
+          const err = new Error(`Insufficient stock for ${productName}`);
+          err.statusCode = 400;
+          throw err;
+        }
+        registerCompensation(async () => {
+          await Product.findByIdAndUpdate(item.product, {
+            $inc: { 'inventory.stockCount': item.quantity },
+          });
+        });
+      }
+      finalStatus = 'Processing';
+    }
+
+    const geoCheck = isValidCoordinate(gpsCoordinates)
+      ? evaluateGeofence(retailer.gpsLocation, gpsCoordinates)
+      : { verified: false };
+
+    const orderDoc = {
+      salesman: salesmanId,
+      retailer: retailerId,
+      items: orderItems,
+      paymentTerms: normalizedTerms,
+      totalOrderValue: grossTotal,
+      discountApplied: discountAmt,
+      netPayable,
+      staffIncentiveAmount: netPayable * ((retailer.incentivePercentage || 0) / 100),
+      status: finalStatus,
+      geofenceVerified: Boolean(geoCheck.verified),
+      deliveryInfo,
+    };
+    if (clientSyncId) {
+      orderDoc.clientSyncId = clientSyncId;
+    }
+
+    const [createdOrder] = await Order.create([orderDoc], withSession(session));
+    registerCompensation(async () => {
+      await Order.deleteOne({ _id: createdOrder._id });
+    });
+
+    const retailerUpdate = {
+      $set: { lastOrderDate: new Date() },
+    };
+    if (!isOverLimit) {
+      retailerUpdate.$inc = { outstandingBalance: netPayable };
+    }
+    await Retailer.findByIdAndUpdate(retailerId, retailerUpdate, withSession(session));
+    if (!isOverLimit) {
+      registerCompensation(async () => {
+        await Retailer.findByIdAndUpdate(retailerId, {
+          $inc: { outstandingBalance: -netPayable },
+        });
+      });
+    }
+
+    if (!isOverLimit) {
+      const txDocs = normalizedItems.map((item) => ({
+        productId: item.product,
+        user: actorId || salesmanId,
+        type: 'OUTWARD',
+        quantity: -item.quantity,
+        reason: sourceReason,
+        referenceId: createdOrder._id.toString(),
+      }));
+      await InventoryTransaction.insertMany(txDocs, withSession(session));
+    }
+
+    if (typeof beforeCommit === 'function') {
+      await beforeCommit({ session, order: createdOrder, isOverLimit, registerCompensation });
+    }
+
+    await AuditLog.create(
+      [
+        {
+          action: isOverLimit ? 'ORDER_CREATED_PENDING_CREDIT' : 'ORDER_CREATED_RESERVED',
+          performedBy: actorId || salesmanId,
+          targetId: createdOrder._id.toString(),
+          details: {
+            retailerId,
+            paymentTerms: normalizedTerms,
+            netPayable,
+            status: finalStatus,
+            clientSyncId: clientSyncId || undefined,
+          },
+          ipAddress,
+        },
+      ],
+      withSession(session)
+    );
+
+    return { order: createdOrder, isOverLimit };
+  });
+}
+
+/**
+ * Approves a Pending credit-hold order, atomically reserving stock and booking balance.
+ */
+async function approveCreditOrderAtomic({ orderId, actorId, actorRole, ipAddress = '' }) {
+  return runInTransaction(async (session, { registerCompensation }) => {
+    const order = await Order.findById(orderId).session(session || null);
+    if (!order) {
+      const err = new Error('Order not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (order.status !== 'Pending') {
+      const err = new Error('This order is not waiting for approval.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    assertValidOrderTransition(order.status, 'Processing', actorRole);
+
+    const txDocs = [];
+    for (const item of order.items) {
+      const deducted = await Product.findOneAndUpdate(
+        {
+          _id: item.product,
+          'inventory.stockCount': { $gte: item.quantity },
+        },
+        { $inc: { 'inventory.stockCount': -item.quantity } },
+        withSession(session, { new: true })
+      );
+      if (!deducted) {
+        const err = new Error(`Insufficient stock or product missing for item ${item.product}`);
+        err.statusCode = 400;
+        throw err;
+      }
+      registerCompensation(async () => {
+        await Product.findByIdAndUpdate(item.product, {
+          $inc: { 'inventory.stockCount': item.quantity },
+        });
+      });
+      txDocs.push({
+        productId: item.product,
+        user: actorId,
+        type: 'OUTWARD',
+        quantity: -item.quantity,
+        reason: 'Credit Order Approved',
+        referenceId: order._id.toString(),
+      });
+    }
+
+    const updatedOrder = await Order.findOneAndUpdate(
+      { _id: order._id, status: 'Pending' },
+      { $set: { status: 'Processing', approvedBy: actorId } },
+      withSession(session, { new: true })
+    );
+    if (!updatedOrder) {
+      const err = new Error('Order was already approved or modified concurrently.');
+      err.statusCode = 409;
+      throw err;
+    }
+    registerCompensation(async () => {
+      await Order.findByIdAndUpdate(order._id, { $set: { status: 'Pending' }, $unset: { approvedBy: 1 } });
+    });
+
+    await Retailer.findByIdAndUpdate(
+      order.retailer,
+      { $inc: { outstandingBalance: order.netPayable } },
+      withSession(session)
+    );
+    registerCompensation(async () => {
+      await Retailer.findByIdAndUpdate(order.retailer, {
+        $inc: { outstandingBalance: -order.netPayable },
+      });
+    });
+
+    if (txDocs.length > 0) {
+      await InventoryTransaction.insertMany(txDocs, withSession(session));
+    }
+
+    await AuditLog.create(
+      [
+        {
+          action: 'ORDER_CREDIT_APPROVED',
+          performedBy: actorId,
+          targetId: order._id.toString(),
+          details: { retailerId: order.retailer, netPayable: order.netPayable },
+          ipAddress,
+        },
+      ],
+      withSession(session)
+    );
+
+    return updatedOrder;
+  });
+}
+
+/**
+ * Transitions Order.status via the generic status endpoint.
+ * Blocks Pending -> Processing and * -> Cancelled (must use dedicated endpoints).
+ */
+async function updateOrderStatusAtomic({
+  orderId,
+  nextStatus,
+  actorId,
+  actorRole,
+  failureReason = '',
+  ipAddress = '',
+}) {
+  return runInTransaction(async (session) => {
+    const order = await Order.findById(orderId).session(session || null);
+    if (!order) {
+      const err = new Error('Order not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (actorRole === 'Salesman' && String(order.salesman) !== String(actorId)) {
+      const err = new Error('Not authorized to update this order');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const previousStatus = order.status;
+    assertGenericStatusEndpointAllowed(previousStatus, nextStatus);
+    assertValidOrderTransition(previousStatus, nextStatus, actorRole);
+
+    const updateSet = { status: nextStatus };
+    if (nextStatus === 'Delivery Failed') {
+      updateSet.deliveryFailureReason = String(failureReason || 'Delivery failed or refused').slice(0, 500);
+      updateSet.failedDeliveryAt = new Date();
+    }
+
+    const updatedOrder = await Order.findOneAndUpdate(
+      { _id: order._id, status: previousStatus },
+      { $set: updateSet },
+      withSession(session, { new: true })
+    );
+    if (!updatedOrder) {
+      const err = new Error('Order status was modified concurrently; please retry.');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    await AuditLog.create(
+      [
+        {
+          action: 'ORDER_STATUS_UPDATED',
+          performedBy: actorId,
+          targetId: order._id.toString(),
+          details: {
+            from: previousStatus,
+            to: nextStatus,
+            ...(nextStatus === 'Delivery Failed' ? { failureReason: updateSet.deliveryFailureReason } : {}),
+          },
+          ipAddress,
+        },
+      ],
+      withSession(session)
+    );
+
+    return updatedOrder;
+  });
+}
+
+/**
+ * Cancels an Order atomically. Restores stock (RETURN ledger) and reverses retailer
+ * balance for any status where inventory was reserved (Processing, Packed,
+ * Out for Delivery, Delivery Failed).
+ */
+async function cancelOrderAtomic({ orderId, reason, actorId, actorRole, ipAddress = '' }) {
+  return runInTransaction(async (session, { registerCompensation }) => {
+    const order = await Order.findById(orderId).session(session || null);
+    if (!order) {
+      const err = new Error('Order not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const previousStatus = order.status;
+    assertValidOrderTransition(previousStatus, 'Cancelled', actorRole);
+
+    const shouldRestore = STOCK_RESERVED_STATUSES.includes(previousStatus);
+
+    const updatedOrder = await Order.findOneAndUpdate(
+      { _id: order._id, status: previousStatus },
+      {
+        $set: {
+          status: 'Cancelled',
+          cancelledBy: actorId,
+          cancellationReason: reason || 'Cancelled by user',
+        },
+      },
+      withSession(session, { new: true })
+    );
+    if (!updatedOrder) {
+      const err = new Error('Order was modified concurrently; please retry.');
+      err.statusCode = 409;
+      throw err;
+    }
+    registerCompensation(async () => {
+      await Order.findByIdAndUpdate(order._id, {
+        $set: { status: previousStatus },
+        $unset: { cancelledBy: 1, cancellationReason: 1 },
+      });
+    });
+
+    if (shouldRestore) {
+      const productBulkOps = order.items.map((item) => ({
+        updateOne: {
+          filter: { _id: item.product },
+          update: { $inc: { 'inventory.stockCount': item.quantity } },
+        },
+      }));
+      if (productBulkOps.length > 0) {
+        await Product.bulkWrite(productBulkOps, withSession(session));
+        registerCompensation(async () => {
+          const revertOps = order.items.map((item) => ({
+            updateOne: {
+              filter: { _id: item.product },
+              update: { $inc: { 'inventory.stockCount': -item.quantity } },
+            },
+          }));
+          await Product.bulkWrite(revertOps);
+        });
+      }
+
+      await Retailer.findByIdAndUpdate(
+        order.retailer,
+        { $inc: { outstandingBalance: -order.netPayable } },
+        withSession(session)
+      );
+      registerCompensation(async () => {
+        await Retailer.findByIdAndUpdate(order.retailer, {
+          $inc: { outstandingBalance: order.netPayable },
+        });
+      });
+
+      const returnTxDocs = order.items.map((item) => ({
+        productId: item.product,
+        user: actorId,
+        type: 'RETURN',
+        quantity: item.quantity,
+        reason: `Order Cancelled: ${reason || 'Cancelled by user'}`,
+        referenceId: order._id.toString(),
+      }));
+      if (returnTxDocs.length > 0) {
+        await InventoryTransaction.insertMany(returnTxDocs, withSession(session));
+      }
+    }
+
+    await AuditLog.create(
+      [
+        {
+          action: 'ORDER_CANCELLED',
+          performedBy: actorId,
+          targetId: order._id.toString(),
+          details: {
+            from: previousStatus,
+            reason: updatedOrder.cancellationReason,
+            restoredStockAndBalance: shouldRestore,
+          },
+          ipAddress,
+        },
+      ],
+      withSession(session)
+    );
+
+    return updatedOrder;
+  });
+}
+
+/**
+ * Completes a Delivery atomically with replay guard (`status: { $ne: 'DELIVERED' }`),
+ * Order FSM validation (`assertValidOrderTransition`), and optional COD payment recording.
+ */
+async function completeDeliveryAtomic({
+  deliveryId,
+  actorId,
+  actorRole,
+  paymentCollected = 0,
+  paymentMode = 'Credit',
+  driverNotes = '',
+  proofDescription = '',
+  ipAddress = '',
+}) {
+  // Fast pre-check before acquiring a MongoDB transaction session
+  const precheck = await Delivery.findById(deliveryId);
+  if (!precheck) {
+    const err = new Error('Delivery not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (actorRole === 'Salesman' && String(precheck.salesman) !== String(actorId)) {
+    const err = new Error("Not authorized to complete another salesman's delivery");
+    err.statusCode = 403;
+    throw err;
+  }
+  if (precheck.status === 'DELIVERED') {
+    const err = new Error('Delivery already marked as DELIVERED');
+    err.statusCode = 409;
+    throw err;
+  }
+
+  return runInTransaction(async (session, { registerCompensation }) => {
+    const existing = await Delivery.findById(deliveryId).session(session || null);
+    if (!existing) {
+      const err = new Error('Delivery not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (actorRole === 'Salesman' && String(existing.salesman) !== String(actorId)) {
+      const err = new Error("Not authorized to complete another salesman's delivery");
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (existing.status === 'DELIVERED') {
+      const err = new Error('Delivery already marked as DELIVERED');
+      err.statusCode = 409;
+      throw err;
+    }
+
+    // Validate associated Order FSM transition before mutating Delivery
+    let order = null;
+    if (existing.order) {
+      order = await Order.findById(existing.order).session(session || null);
+      if (order) {
+        assertValidOrderTransition(order.status, 'Delivered', actorRole);
+      }
+    }
+
+    const numericPayment = Number(paymentCollected || 0);
+    const updatedDelivery = await Delivery.findOneAndUpdate(
+      { _id: deliveryId, status: { $ne: 'DELIVERED' } },
+      {
+        $set: {
+          status: 'DELIVERED',
+          deliveredAt: new Date(),
+          paymentCollected: numericPayment,
+          paymentMode: paymentMode || 'Credit',
+          driverNotes,
+          proofDescription,
+        },
+      },
+      withSession(session, { new: true })
+    );
+
+    if (!updatedDelivery) {
+      const err = new Error('Delivery already marked as DELIVERED');
+      err.statusCode = 409;
+      throw err;
+    }
+    registerCompensation(async () => {
+      await Delivery.findByIdAndUpdate(deliveryId, {
+        $set: { status: existing.status },
+        $unset: { deliveredAt: 1 },
+      });
+    });
+
+    if (order) {
+      const prevOrderStatus = order.status;
+      await Order.findOneAndUpdate(
+        { _id: order._id, status: prevOrderStatus },
+        { $set: { status: 'Delivered' } },
+        withSession(session)
+      );
+      registerCompensation(async () => {
+        await Order.findByIdAndUpdate(order._id, { $set: { status: prevOrderStatus } });
+      });
+    }
+
+    if (numericPayment > 0 && paymentMode !== 'Credit') {
+      const methodMap = {
+        Cash: 'CASH',
+        UPI: 'UPI',
+        Cheque: 'CHEQUE',
+        NEFT: 'NEFT',
+        'Bank Transfer': 'NEFT',
+      };
+      const normalizedMethod = methodMap[paymentMode] || String(paymentMode || 'CASH').toUpperCase();
+      await recordPaymentInSession({
+        session,
+        registerCompensation,
+        retailerId: updatedDelivery.retailer,
+        collectedBy: actorId,
+        amount: numericPayment,
+        method: normalizedMethod,
+        orderId: updatedDelivery.order,
+        notes: `Delivery ${updatedDelivery._id}`,
+        ipAddress,
+      });
+    }
+
+    return updatedDelivery;
+  });
+}
+
+module.exports = {
+  READY_CASH_DISCOUNT,
+  aggregateOrderItems,
+  createOrderAtomic,
+  approveCreditOrderAtomic,
+  updateOrderStatusAtomic,
+  cancelOrderAtomic,
+  completeDeliveryAtomic,
+};
