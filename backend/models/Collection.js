@@ -22,8 +22,10 @@ const CollectionSchema = new mongoose.Schema({
     default: 'None'
   },
 
-  // OFFLINE SYNC
+  // OFFLINE SYNC & EXTERNAL CONNECTOR
   clientSyncId: { type: String, trim: true },
+  source: { type: String, enum: ['ERP', 'VYAPAR'], default: 'ERP', index: true },
+  externalVoucherRef: { type: String, trim: true },
   isOfflineEntry: { type: Boolean, default: false },
   syncedAt: { type: Date, default: Date.now }
 }, { timestamps: true });

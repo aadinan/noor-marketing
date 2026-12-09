@@ -52,11 +52,18 @@ const { requestLogger, getMetricsSnapshot } = require('./middleware/requestLogge
 const { protect, authorize } = require('./middleware/authMiddleware');
 
 app.use(requestLogger);
-app.use(express.json({
+// Global JSON parser (exempts /api/connectors/vyapar/sync which uses its own 15mb limit)
+const defaultJsonParser = express.json({
   verify: (req, _res, buf) => {
     req.rawBody = buf;
   },
-}));
+});
+app.use((req, res, next) => {
+  if (req.path === '/api/connectors/vyapar/sync') {
+    return next();
+  }
+  return defaultJsonParser(req, res, next);
+});
 app.use(require('./middleware/sanitize'));
 
 // Public Liveness & MongoDB Readiness Health Endpoint (exempt from RBAC & rate limiting)
@@ -102,6 +109,7 @@ app.use('/api', (req, res, next) => {
   const isExempt =
     req.path.startsWith('/auth') ||
     req.path.startsWith('/integration') ||
+    req.path.startsWith('/connectors') ||
     req.path === '/health' ||
     req.path === '/metrics';
   if (mongoose.connection.readyState !== 1 && !isExempt) {
@@ -143,6 +151,7 @@ const deliveryRoutes = require('./routes/deliveryRoutes');
 const incentiveRoutes = require('./routes/incentiveRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const beatRoutes = require('./routes/beatRoutes');
+const vyaparRoutes = require('./routes/vyaparRoutes');
 
 // Import Error Handler
 const { errorHandler } = require('./middleware/errorHandler');
@@ -170,6 +179,7 @@ app.use('/api/deliveries', deliveryRoutes);
 app.use('/api/incentives', incentiveRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/beats', beatRoutes);
+app.use('/api/connectors/vyapar', vyaparRoutes);
 
 // Serve built frontend static assets & SPA fallback (Express 5 compatible)
 const frontendDistPath = path.join(__dirname, '../frontend/dist');

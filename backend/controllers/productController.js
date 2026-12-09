@@ -1,7 +1,7 @@
 const Product = require('../models/Product');
 const { getSafeStringParam, getSafeNumberParam, escapeRegex } = require('../utils/sanitizeQuery');
 
-const STANDARD_PRODUCT_FIELDS = ['sku', 'productCode', 'name', 'brand', 'category', 'specifications'];
+const STANDARD_PRODUCT_FIELDS = ['sku', 'productCode', 'hsnCode', 'barcode', 'name', 'brand', 'category', 'specifications'];
 const PRIVILEGED_PRODUCT_FIELDS = ['basePrice', 'mrp', 'isActive'];
 const ALLOWED_INVENTORY_FIELDS = ['stockCount', 'packagingQty', 'location', 'alertLevel', 'maxCapacity'];
 

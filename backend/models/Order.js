@@ -28,6 +28,7 @@ const OrderSchema = new mongoose.Schema({
   },
   totalOrderValue: { type: Number, required: true }, // Gross Total
   discountApplied: { type: Number, default: 0 },     // Cash discount
+  roundOffAmount: { type: Number, default: 0 },      // Exact paisa round-off (e.g. Vyapar Round_Off)
   netPayable: { type: Number, required: true },      // The actual bill amount
 
   // --- 4. HIDDEN INCENTIVE TRACKING (Internal Only) ---
@@ -70,8 +71,10 @@ const OrderSchema = new mongoose.Schema({
     // Specific instructions
     instructions: { type: String } // "Gate is locked, call before entering"
   },
-  // --- OFFLINE SYNC IDEMPOTENCY ---
+  // --- OFFLINE SYNC & EXTERNAL CONNECTOR IDEMPOTENCY ---
   clientSyncId: { type: String, trim: true },
+  source: { type: String, enum: ['ERP', 'VYAPAR'], default: 'ERP', index: true },
+  externalVoucherRef: { type: String, trim: true },
 
 }, { timestamps: true });
 

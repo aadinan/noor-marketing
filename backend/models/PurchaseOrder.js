@@ -15,6 +15,10 @@ const PurchaseOrderSchema = new mongoose.Schema({
   }],
 
   totalAmount: { type: Number, required: true },
+  roundOffAmount: { type: Number, default: 0 },
+  source: { type: String, enum: ['ERP', 'VYAPAR'], default: 'ERP', index: true },
+  externalVoucherRef: { type: String, trim: true },
+  clientSyncId: { type: String, trim: true },
   
   status: { 
     type: String, 
@@ -29,5 +33,6 @@ const PurchaseOrderSchema = new mongoose.Schema({
 
 PurchaseOrderSchema.index({ supplier: 1, status: 1, createdAt: -1 });
 PurchaseOrderSchema.index({ status: 1, createdAt: -1 });
+PurchaseOrderSchema.index({ clientSyncId: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('PurchaseOrder', PurchaseOrderSchema);

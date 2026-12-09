@@ -12,6 +12,11 @@ import {
   clearDeadLetterCollections,
   flushOfflineCollections,
 } from '../src/utils/offlineSync.js';
+import {
+  detectVyaparFileFormat,
+  getSyncStatusBadge,
+  formatInrCurrency,
+} from '../src/utils/vyaparHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -89,5 +94,26 @@ describe('Frontend Core: API Client & Route Guard Invariants', () => {
     assert.doesNotMatch(finderSrc, /\/products\/search/);
     assert.match(finderSrc, /['"]\/products['"]/);
     assert.match(finderSrc, /keyword/);
+  });
+
+  it('Vyapar helper utilities detect formats, badges, and currency accurately', () => {
+    assert.equal(detectVyaparFileFormat('voucher.xml'), 'xml');
+    assert.equal(detectVyaparFileFormat('Sales_Report.XLSX'), 'xlsx');
+    assert.equal(detectVyaparFileFormat('Stock.csv'), 'csv');
+    assert.equal(detectVyaparFileFormat('notes.pdf'), null);
+
+    const conflictBadge = getSyncStatusBadge('CONFLICT_MODIFIED');
+    assert.equal(conflictBadge.label, 'Edited Conflict');
+    assert.match(formatInrCurrency(997.5), /₹997\.50/);
+  });
+
+  it('VyaparSyncConsole.jsx is routed with Title Case RBAC and uses no browser dialogs', () => {
+    const appSrc = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+    assert.match(appSrc, /path="\/vyapar-sync"/);
+    assert.match(appSrc, /allowedRoles=\{\['Admin', 'Boss', 'Manager'\]\}/);
+
+    const consoleSrc = fs.readFileSync(path.join(__dirname, '../src/pages/VyaparSyncConsole.jsx'), 'utf8');
+    assert.doesNotMatch(consoleSrc, /window\.(alert|confirm|prompt)\(/);
+    assert.match(consoleSrc, /ConfirmDialog/);
   });
 });

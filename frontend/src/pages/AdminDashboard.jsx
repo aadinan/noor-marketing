@@ -15,6 +15,7 @@ import {
   GitCompare,
   Clock,
   MapPin,
+  RefreshCw,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -221,6 +222,9 @@ const AdminDashboard = () => {
             <div className="pt-4 mt-4 border-t border-slate-800 space-y-2">
               <button onClick={() => navigate('/credit-aging')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
                 <Clock size={18} className="text-red-400" /> Credit Aging
+              </button>
+              <button onClick={() => navigate('/vyapar-sync')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
+                <RefreshCw size={18} className="text-emerald-400" /> Vyapar Sync Console
               </button>
               <button onClick={() => navigate('/beats')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
                 <MapPin size={18} className="text-emerald-400" /> Field Beats
