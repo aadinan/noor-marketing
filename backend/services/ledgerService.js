@@ -95,13 +95,19 @@ async function recordPaymentInSession({
   if (orderId) doc.orderId = orderId;
   if (clientSyncId) doc.clientSyncId = clientSyncId;
 
+  const existingRetailer = await Retailer.findById(retailerId).session(session || null);
+  if (!existingRetailer || existingRetailer.isActive === false) {
+    const err = new Error('Retailer not found or inactive.');
+    err.statusCode = 404;
+    throw err;
+  }
+
   const [createdPayment] = await Payment.create([doc], withSession(session));
   registerCompensation(async () => {
     await Payment.deleteOne({ _id: createdPayment._id });
   });
 
   const now = new Date();
-  const existingRetailer = await Retailer.findById(retailerId).session(session || null);
   const nextAvgDays = calculateNextAvgPaymentDays(existingRetailer, now);
 
   const updatedRetailer = await Retailer.findByIdAndUpdate(

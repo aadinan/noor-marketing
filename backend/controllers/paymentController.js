@@ -1,6 +1,7 @@
 const Payment = require('../models/Payment');
 const { runInTransaction } = require('../utils/transaction');
 const { getIstDayRange } = require('../utils/geofence');
+const { getPaginationParams } = require('../utils/sanitizeQuery');
 const {
   recordPaymentInSession,
   updatePaymentStatusAtomic,
@@ -112,10 +113,13 @@ exports.getPayments = async (req, res) => {
       query.collectedBy = req.user._id;
     }
 
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const payments = await Payment.find(query)
       .populate('retailer', 'shopName')
       .populate('collectedBy', 'username')
       .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
 
     res.json(payments);

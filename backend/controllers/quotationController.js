@@ -3,6 +3,7 @@ const Product = require('../models/Product');
 const AuditLog = require('../models/AuditLog');
 const { createOrderAtomic } = require('../services/orderService');
 const { withSession } = require('../utils/transaction');
+const { getPaginationParams } = require('../utils/sanitizeQuery');
 
 // CONFIG: Minimum Profit Margin % (e.g., 10%)
 const MIN_MARGIN_PERCENT = 10;
@@ -12,9 +13,20 @@ exports.createQuotation = async (req, res) => {
   try {
     const { retailerId, customerInfo, items, validDays = 7 } = req.body;
 
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ message: 'At least one quotation item is required.' });
+    }
+
     const quotationNumber = `QT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const validUntil = new Date();
     validUntil.setDate(validUntil.getDate() + validDays);
+
+    // Batch-fetch all products in a single query to eliminate N+1 reads
+    const uniqueProductIds = [...new Set(items.map((item) => String(item.product)))];
+    const products = await Product.find({ _id: { $in: uniqueProductIds } })
+      .select('basePrice name sku')
+      .lean();
+    const productMap = new Map(products.map((p) => [String(p._id), p]));
 
     let grandTotal = 0;
     let isLowMargin = false;
@@ -22,11 +34,14 @@ exports.createQuotation = async (req, res) => {
 
     // PROCESS ITEMS & CHECK MARGIN
     for (const item of items) {
-      const product = await Product.findById(item.product);
-      if (!product) throw new Error(`Product ${item.product} not found`);
+      const product = productMap.get(String(item.product));
+      if (!product) {
+        return res.status(404).json({ message: `Product ${item.product} not found` });
+      }
 
       // Calculate Margin: ((Selling - Base) / Base) * 100
-      const margin = ((item.quotedPrice - product.basePrice) / product.basePrice) * 100;
+      const basePrice = Number(product.basePrice) || 0;
+      const margin = basePrice > 0 ? ((item.quotedPrice - basePrice) / basePrice) * 100 : 100;
 
       if (margin < MIN_MARGIN_PERCENT) {
         isLowMargin = true; // FLOWCHART: Low -> Request Approval
@@ -39,8 +54,8 @@ exports.createQuotation = async (req, res) => {
         product: product._id,
         quantity: item.quantity,
         quotedPrice: item.quotedPrice,
-        basePrice: product.basePrice, // Save this for audit
-        subTotal
+        basePrice, // Save this for audit
+        subTotal,
       });
     }
 
@@ -175,6 +190,7 @@ exports.convertQuoteToOrder = async (req, res) => {
 // 4. GET All Quotations
 exports.getQuotations = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     let query = {};
     if (req.user.role === 'Salesman') {
       query.salesman = req.user._id;
@@ -182,7 +198,10 @@ exports.getQuotations = async (req, res) => {
     const quotes = await Quotation.find(query)
       .populate('retailer', 'shopName')
       .populate('salesman', 'username')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json(quotes);
   } catch (err) {
     res.status(500).json({ message: err.message });

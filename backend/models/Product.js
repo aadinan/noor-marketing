@@ -9,14 +9,14 @@ const ProductSchema = new mongoose.Schema({
   category: { type: String, required: true, index: true }, 
 
   // --- 2. PRICING ---
-  basePrice: { type: Number, required: true }, // Wholesale Price
-  mrp: { type: Number, required: true }, 
+  basePrice: { type: Number, required: true, min: 0 }, // Wholesale Price
+  mrp: { type: Number, required: true, min: 0 }, 
   isActive: { type: Boolean, default: true },
 
   // --- 3. WAREHOUSE & INVENTORY ---
   inventory: {
-    stockCount: { type: Number, default: 0 },
-    packagingQty: { type: Number, default: 1 },
+    stockCount: { type: Number, default: 0, min: 0 },
+    packagingQty: { type: Number, default: 1, min: 1 },
     location: {
       zone: { type: String, required: true },
       rack: { type: String, default: 'General' },

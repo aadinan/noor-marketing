@@ -14,12 +14,20 @@ const logAction = async (action, actorId, targetId, details, ip) => {
   });
 };
 
+const { getPaginationParams } = require('../utils/sanitizeQuery');
+
 // @desc    Get All Users (Admin Only)
 // @route   GET /api/users
 exports.getAllUsers = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     // Hide passwords from the result
-    const users = await User.find().select('-password').sort({ createdAt: -1 });
+    const users = await User.find()
+      .select('-password')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json(users);
   } catch (err) {
     res.status(500).json({ message: "Server Error" });
@@ -104,7 +112,7 @@ exports.updateUser = async (req, res) => {
   }
 };
 
-// @desc    Delete User (Fire Staff)
+// @desc    Soft-Delete (Deactivate) User & revoke all active JWTs
 // @route   DELETE /api/users/:id
 exports.deleteUser = async (req, res) => {
   try {
@@ -112,22 +120,24 @@ exports.deleteUser = async (req, res) => {
     if (!user) return res.status(404).json({ message: "User not found" });
 
     // Prevent deleting yourself
-    if (user._id.toString() === req.user.id) {
-      return res.status(400).json({ message: "You cannot delete yourself!" });
+    if (user._id.toString() === String(req.user._id || req.user.id)) {
+      return res.status(400).json({ message: "You cannot deactivate yourself!" });
     }
 
-    await user.deleteOne();
+    user.isActive = false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    await user.save();
 
     // 5. AUDIT LOG: Critical Action
     await logAction(
-      'USER_DELETED',
-      req.user.id,
+      'USER_DEACTIVATED',
+      req.user._id || req.user.id,
       user._id,
-      { deletedUsername: user.username, role: user.role },
+      { deactivatedUsername: user.username, role: user.role },
       req.ip
     );
 
-    res.json({ message: "User removed from system" });
+    res.json({ success: true, softDeleted: true, message: "User deactivated and sessions revoked" });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

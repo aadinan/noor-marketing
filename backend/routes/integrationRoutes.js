@@ -2,21 +2,7 @@ const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const { protect, authorize } = require('../middleware/authMiddleware');
-
-// Bounded in-memory idempotency cache (prevents duplicate webhook/sync replay processing)
-const processedKeys = new Map();
-const MAX_IDEMPOTENCY_KEYS = 2000;
-
-function recordIdempotencyKey(key) {
-  if (!key) return false;
-  if (processedKeys.has(key)) return true;
-  if (processedKeys.size >= MAX_IDEMPOTENCY_KEYS) {
-    const oldest = processedKeys.keys().next().value;
-    processedKeys.delete(oldest);
-  }
-  processedKeys.set(key, Date.now());
-  return false;
-}
+const { claimIdempotencyKey } = require('../utils/distributedStore');
 
 function verifyWhatsAppSignature(req, res, next) {
   const secret = process.env.WHATSAPP_APP_SECRET;
@@ -59,7 +45,7 @@ function verifyWhatsAppSignature(req, res, next) {
 
 const syncTallyERP9 = async (req, res) => {
   const idempotencyKey = req.headers['idempotency-key'] || req.body?.batchId;
-  if (idempotencyKey && recordIdempotencyKey(`tally:${idempotencyKey}`)) {
+  if (idempotencyKey && (await claimIdempotencyKey(`tally:${idempotencyKey}`, 86400))) {
     return res.status(200).json({
       success: true,
       duplicate: true,
@@ -79,7 +65,7 @@ const syncWhatsAppWebhook = async (req, res) => {
     req.body?.entry?.[0]?.changes?.[0]?.value?.messages?.[0]?.id ||
     req.body?.messageId;
 
-  if (messageId && recordIdempotencyKey(`wa:${messageId}`)) {
+  if (messageId && (await claimIdempotencyKey(`wa:${messageId}`, 86400))) {
     return res.status(200).json({
       success: true,
       duplicate: true,

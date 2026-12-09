@@ -1,11 +1,16 @@
 const Incentive = require('../models/Incentive');
 const User = require('../models/User');
+const { getPaginationParams } = require('../utils/sanitizeQuery');
 
 exports.getMyIncentives = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const incentives = await Incentive.find({ salesman: req.user._id })
       .populate('order', 'totalOrderValue netPayable createdAt')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json({ success: true, data: incentives });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -14,10 +19,14 @@ exports.getMyIncentives = async (req, res) => {
 
 exports.getAllIncentives = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const incentives = await Incentive.find()
       .populate('salesman', 'username role')
       .populate('order', 'totalOrderValue netPayable createdAt')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json({ success: true, data: incentives });
   } catch (err) {
     res.status(500).json({ message: err.message });

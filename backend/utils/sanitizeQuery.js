@@ -29,9 +29,19 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function getPaginationParams(req, defaultLimit = 50, maxLimit = 200) {
+  const rawPage = getSafeNumberParam(req, 'page', 1);
+  const rawLimit = getSafeNumberParam(req, 'limit', defaultLimit);
+  const page = Math.max(1, Math.floor(rawPage || 1));
+  const limit = Math.min(maxLimit, Math.max(1, Math.floor(rawLimit || defaultLimit)));
+  const skip = (page - 1) * limit;
+  return { page, limit, skip };
+}
+
 module.exports = {
   getSanitizedQuery,
   getSafeStringParam,
   getSafeNumberParam,
   escapeRegex,
+  getPaginationParams,
 };

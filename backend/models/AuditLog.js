@@ -8,4 +8,8 @@ const AuditLogSchema = new mongoose.Schema({
   ipAddress: { type: String }                     // Security tracking
 }, { timestamps: true });
 
+AuditLogSchema.index({ action: 1, createdAt: -1 });
+AuditLogSchema.index({ performedBy: 1, createdAt: -1 });
+AuditLogSchema.index({ createdAt: -1 });
+
 module.exports = mongoose.model('AuditLog', AuditLogSchema);

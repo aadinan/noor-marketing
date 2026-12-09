@@ -19,4 +19,8 @@ const EstimateSchema = new mongoose.Schema({
   validUntil: { type: Date },
   notes: { type: String }
 }, { timestamps: true });
+
+EstimateSchema.index({ salesman: 1, createdAt: -1 });
+EstimateSchema.index({ retailer: 1, status: 1, createdAt: -1 });
+
 module.exports = mongoose.model('Estimate', EstimateSchema);

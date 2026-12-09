@@ -1,4 +1,5 @@
 const Order = require('../models/Order');
+const Payment = require('../models/Payment');
 const Product = require('../models/Product');
 const Retailer = require('../models/Retailer');
 const Quotation = require('../models/Quotation');
@@ -130,6 +131,15 @@ exports.getDashboardStats = async (req, res) => {
                       ],
                     },
                   },
+                  days90: {
+                    $sum: {
+                      $cond: [
+                        { $and: [{ $gte: ['$createdAt', ninetyDaysAgo] }, { $lt: ['$createdAt', sixtyDaysAgo] }] },
+                        '$netPayable',
+                        0,
+                      ],
+                    },
+                  },
                   days90plus: { $sum: { $cond: [{ $lt: ['$createdAt', ninetyDaysAgo] }, '$netPayable', 0] } },
                 },
               },
@@ -165,7 +175,7 @@ exports.getDashboardStats = async (req, res) => {
       brands: brandStats,
       inventoryAlerts: lowStock,
       graphData,
-      agingLedger: agingData[0] || { days30: 0, days60: 0, days90plus: 0 },
+      agingLedger: agingData[0] || { days30: 0, days60: 0, days90: 0, days90plus: 0 },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -181,14 +191,20 @@ exports.getManagerDashboard = async (req, res) => {
       Quotation.find({ status: 'PENDING_APPROVAL' })
         .populate('salesman', 'username')
         .populate('retailer', 'shopName')
+        .sort({ createdAt: -1 })
+        .limit(100)
         .lean(),
       CreditRequest.find({ status: 'PENDING' })
         .populate('retailer', 'shopName')
         .populate('requestedBy', 'username')
+        .sort({ createdAt: -1 })
+        .limit(100)
         .lean(),
       Order.find({ status: 'Pending' })
         .populate('retailer', 'shopName ownerName creditLimit outstandingBalance')
         .populate('salesman', 'username')
+        .sort({ createdAt: -1 })
+        .limit(100)
         .lean(),
     ]);
 
@@ -222,6 +238,7 @@ exports.getWarehouseDashboard = async (req, res) => {
       .populate('retailer', 'shopName ownerName address')
       .populate('items.product', 'name sku inventory')
       .sort({ createdAt: 1 })
+      .limit(100)
       .lean();
 
     res.json({
@@ -239,20 +256,24 @@ exports.getWarehouseDashboard = async (req, res) => {
 // @access  Private (Salesman)
 exports.getSalesmanDashboard = async (req, res) => {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const { startUtc: today } = getIstDayRange();
 
-    const [orders, payments] = await Promise.all([
+    const [orders, payments, unifiedCollections] = await Promise.all([
       Order.find({ salesman: req.user._id, createdAt: { $gte: today } })
         .populate('retailer', 'shopName')
+        .sort({ createdAt: -1 })
+        .limit(100)
         .lean(),
       Payment.find({ collectedBy: req.user._id, createdAt: { $gte: today } })
         .populate('retailer', 'shopName')
+        .sort({ createdAt: -1 })
+        .limit(100)
         .lean(),
+      getUnifiedCollectionTotals({ startDate: today, salesmanId: req.user._id }),
     ]);
 
     const totalOrders = orders.reduce((acc, curr) => acc + (curr.netPayable || 0), 0);
-    const totalCollected = payments.reduce((acc, curr) => acc + (curr.amount || 0), 0);
+    const totalCollected = unifiedCollections?.grandTotal ?? payments.reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
     res.json({
       success: true,
@@ -282,8 +303,7 @@ exports.getSalesmanDashboard = async (req, res) => {
 // @access  Private (Admin only)
 exports.getAdminDashboard = async (req, res) => {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const { startUtc: today } = getIstDayRange();
 
     const [
       todayOrderFacet,
@@ -294,7 +314,7 @@ exports.getAdminDashboard = async (req, res) => {
       graphData,
     ] = await Promise.all([
       Order.aggregate([
-        { $match: { createdAt: { $gte: today }, status: { $ne: 'Cancelled' } } },
+        { $match: { createdAt: { $gte: today }, status: { $nin: ['Cancelled', 'Pending'] } } },
         {
           $facet: {
             dailyStats: [
@@ -320,13 +340,14 @@ exports.getAdminDashboard = async (req, res) => {
           },
         },
       ]),
-      Payment.aggregate([
-        { $match: { createdAt: { $gte: today } } },
-        { $group: { _id: null, collected: { $sum: '$amount' } } },
+      getUnifiedCollectionTotals({ startDate: today }),
+      User.aggregate([
+        { $match: { isActive: { $ne: false } } },
+        { $group: { _id: '$role', count: { $sum: 1 } } },
       ]),
-      User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }]),
-      Retailer.countDocuments(),
+      Retailer.countDocuments({ isActive: { $ne: false } }),
       Retailer.aggregate([
+        { $match: { isActive: { $ne: false } } },
         {
           $group: {
             _id: null,
@@ -348,7 +369,7 @@ exports.getAdminDashboard = async (req, res) => {
       today: {
         revenue: dailyStats[0]?.revenue || 0,
         orders: dailyStats[0]?.orders || 0,
-        collected: dailyCollections[0]?.collected || 0,
+        collected: dailyCollections?.grandTotal || 0,
         outstandingDebts: outstandingDebts[0]?.total || 0,
         shopsWithDebt: outstandingDebts[0]?.count || 0,
       },

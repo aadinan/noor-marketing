@@ -1,6 +1,6 @@
 const Order = require('../models/Order');
 const AuditLog = require('../models/AuditLog');
-const { getSafeStringParam } = require('../utils/sanitizeQuery');
+const { getSafeStringParam, getPaginationParams } = require('../utils/sanitizeQuery');
 const {
   aggregateOrderItems,
   createOrderAtomic,
@@ -140,10 +140,13 @@ exports.getOrders = async (req, res) => {
       query.retailer = retailer;
     }
 
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const orders = await Order.find(query)
       .populate('retailer', 'shopName')
       .populate('items.product', 'name sku')
       .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
 
     res.json(orders);

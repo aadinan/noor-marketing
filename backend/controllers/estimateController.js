@@ -60,18 +60,24 @@ exports.createEstimate = async (req, res) => {
   }
 };
 
+const { getPaginationParams } = require('../utils/sanitizeQuery');
+
 exports.getEstimates = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     let query = {};
     if (req.user.role === 'Salesman') {
       query.salesman = req.user._id;
     }
-    
+
     const estimates = await Estimate.find(query)
       .populate('retailer', 'shopName')
       .populate('salesman', 'username')
-      .sort({ createdAt: -1 });
-      
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
     res.json({ success: true, data: estimates });
   } catch (err) {
     res.status(500).json({ message: err.message });

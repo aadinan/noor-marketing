@@ -3,6 +3,7 @@ const Retailer = require('../models/Retailer');
 const AuditLog = require('../models/AuditLog');
 const { runInTransaction, withSession } = require('../utils/transaction');
 const { calculateNextAvgPaymentDays } = require('../services/ledgerService');
+const { getPaginationParams } = require('../utils/sanitizeQuery');
 
 // Configuration: How much can a Salesman discount without asking the Boss?
 const MAX_AUTO_DISCOUNT = 50;
@@ -63,6 +64,21 @@ exports.createCollection = async (req, res) => {
     }
 
     const { collection, updatedRetailer } = await runInTransaction(async (session) => {
+      let retailerDoc = null;
+      if (clientType === 'Shop') {
+        if (!clientId) {
+          const err = new Error('Valid retailer (clientId) is required for Shop collections.');
+          err.statusCode = 400;
+          throw err;
+        }
+        retailerDoc = await Retailer.findById(clientId).session(session || null);
+        if (!retailerDoc || retailerDoc.isActive === false) {
+          const err = new Error('Retailer not found or inactive.');
+          err.statusCode = 404;
+          throw err;
+        }
+      }
+
       const doc = {
         salesman: req.user._id || req.user.id,
         clientType,
@@ -84,15 +100,12 @@ exports.createCollection = async (req, res) => {
       let retailerAfter = null;
       if (clientType === 'Shop') {
         const reduction = amount + approvedDiscountValue;
-        const retailerDoc = await Retailer.findById(clientId).session(session || null);
         let newTrustScore = 100;
-        if (retailerDoc) {
-          const debtRatio = (retailerDoc.outstandingBalance - reduction) / (retailerDoc.creditLimit || 10000);
-          if (debtRatio <= 0.2) newTrustScore = 95;
-          else if (debtRatio <= 0.5) newTrustScore = 80;
-          else if (debtRatio <= 0.8) newTrustScore = 60;
-          else newTrustScore = 40;
-        }
+        const debtRatio = (retailerDoc.outstandingBalance - reduction) / (retailerDoc.creditLimit || 10000);
+        if (debtRatio <= 0.2) newTrustScore = 95;
+        else if (debtRatio <= 0.5) newTrustScore = 80;
+        else if (debtRatio <= 0.8) newTrustScore = 60;
+        else newTrustScore = 40;
 
         const now = new Date();
         const nextAvgDays = calculateNextAvgPaymentDays(retailerDoc, now);
@@ -172,10 +185,13 @@ exports.getCollections = async (req, res) => {
       query = { salesman: req.user._id || req.user.id };
     }
 
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const logs = await Collection.find(query)
       .populate('retailer', 'shopName')
       .populate('salesman', 'username')
       .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
 
     res.json(logs);

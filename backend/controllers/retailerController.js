@@ -1,6 +1,6 @@
 // backend/controllers/retailerController.js
 const Retailer = require('../models/Retailer');
-const { getSafeStringParam, escapeRegex } = require('../utils/sanitizeQuery');
+const { getSafeStringParam, escapeRegex, getPaginationParams } = require('../utils/sanitizeQuery');
 
 // @desc    Register a new Retailer (Shop)
 // @route   POST /api/retailers
@@ -113,24 +113,31 @@ exports.createRetailerQuick = async (req, res) => {
 exports.getRetailers = async (req, res) => {
   try {
     const search = getSafeStringParam(req, 'search');
-    let query = {};
+    const includeInactive = getSafeStringParam(req, 'includeInactive') === 'true';
+    const { limit, skip } = getPaginationParams(req, 100, 200);
+    const query = {};
+
+    if (!includeInactive || !['Admin', 'Boss', 'Manager'].includes(req.user?.role)) {
+      query.isActive = { $ne: false };
+    }
 
     // If search term is provided, filter by Name, Owner, or City
     if (search) {
       const safePattern = escapeRegex(search);
-      query = {
-        $or: [
-          { shopName: { $regex: safePattern, $options: 'i' } },
-          { ownerName: { $regex: safePattern, $options: 'i' } },
-          { 'address.city': { $regex: safePattern, $options: 'i' } }
-        ]
-      };
+      query.$or = [
+        { shopName: { $regex: safePattern, $options: 'i' } },
+        { ownerName: { $regex: safePattern, $options: 'i' } },
+        { 'address.city': { $regex: safePattern, $options: 'i' } }
+      ];
     }
 
-    // Fetch and Sort Alphabetically by Shop Name
+    // Fetch and Sort Alphabetically by Shop Name (bounded <= 200)
     const retailers = await Retailer.find(query)
       .populate('assignedSalesman', 'username')
-      .sort({ shopName: 1 });
+      .sort({ shopName: 1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
 
     // Return standard response format
     res.json({
@@ -220,13 +227,46 @@ exports.updateRetailer = async (req, res) => {
   }
 };
 
-// @desc    Delete Retailer
+// @desc    Soft-Delete (Deactivate) Retailer preserving order & ledger referential integrity
 // @route   DELETE /api/retailers/:id
 exports.deleteRetailer = async (req, res) => {
   try {
-    const retailer = await Retailer.findByIdAndDelete(req.params.id);
+    const Order = require('../models/Order');
+    const AuditLog = require('../models/AuditLog');
+    const retailer = await Retailer.findById(req.params.id);
     if (!retailer) return res.status(404).json({ message: 'Retailer not found' });
-    res.json({ success: true, message: 'Retailer removed' });
+
+    const force = getSafeStringParam(req, 'force') === 'true' && req.user?.role === 'Admin';
+    const openOrdersCount = await Order.countDocuments({
+      retailer: retailer._id,
+      status: { $in: ['Pending', 'Processing', 'Packed', 'Out for Delivery', 'Delivery Failed'] },
+    });
+
+    if (!force && (openOrdersCount > 0 || Number(retailer.outstandingBalance || 0) > 0)) {
+      return res.status(409).json({
+        success: false,
+        message: `Cannot deactivate retailer with ${openOrdersCount} open order(s) and ₹${retailer.outstandingBalance || 0} outstanding balance.`,
+      });
+    }
+
+    retailer.isActive = false;
+    retailer.creditFrozen = true;
+    retailer.freezeReason = retailer.freezeReason || 'Retailer deactivated';
+    await retailer.save();
+
+    await AuditLog.create({
+      action: 'RETAILER_DEACTIVATED',
+      performedBy: req.user._id || req.user.id,
+      targetId: retailer._id.toString(),
+      details: {
+        shopName: retailer.shopName,
+        outstandingBalance: retailer.outstandingBalance || 0,
+        forced: force,
+      },
+      ipAddress: req.ip,
+    });
+
+    res.json({ success: true, softDeleted: true, message: 'Retailer deactivated (soft-deleted).' });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

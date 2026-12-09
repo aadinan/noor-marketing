@@ -28,4 +28,8 @@ const ProjectOrderSchema = new mongoose.Schema({
   siteToken: { type: String },
   notes: { type: String }
 }, { timestamps: true });
+
+ProjectOrderSchema.index({ salesman: 1, quotationStatus: 1, createdAt: -1 });
+ProjectOrderSchema.index({ retailer: 1, createdAt: -1 });
+
 module.exports = mongoose.model('ProjectOrder', ProjectOrderSchema);

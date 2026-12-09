@@ -102,14 +102,19 @@ exports.createPurchaseOrder = async (req, res) => {
   }
 };
 
+const { getPaginationParams } = require('../utils/sanitizeQuery');
+
 // @desc    Get all POs
 // @route   GET /api/purchase-orders
 exports.getPurchaseOrders = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const pos = await PurchaseOrder.find()
       .populate('supplier', 'name email contactPerson')
       .populate('createdBy', 'username')
       .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
       .lean();
     res.json(pos);
   } catch (error) {

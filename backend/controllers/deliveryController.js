@@ -1,14 +1,20 @@
 const Delivery = require('../models/Delivery');
 const { completeDeliveryAtomic } = require('../services/orderService');
+const { getPaginationParams } = require('../utils/sanitizeQuery');
 
 exports.getDeliveryList = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const deliveries = await Delivery.find({
       salesman: req.user._id,
       status: { $in: ['PENDING', 'OUT_FOR_DELIVERY'] }
     })
       .populate('order')
-      .populate('retailer', 'shopName ownerName phoneNumber address');
+      .populate('retailer', 'shopName ownerName phoneNumber address')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json({ success: true, data: deliveries });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -37,13 +43,17 @@ exports.markDelivered = async (req, res) => {
 
 exports.getDeliveryHistory = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const deliveries = await Delivery.find({
       salesman: req.user._id,
       status: 'DELIVERED'
     })
       .populate('order')
       .populate('retailer', 'shopName ownerName phoneNumber address')
-      .sort({ deliveredAt: -1 });
+      .sort({ deliveredAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json({ success: true, data: deliveries });
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -52,11 +62,15 @@ exports.getDeliveryHistory = async (req, res) => {
 
 exports.getAllDeliveries = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     const deliveries = await Delivery.find()
       .populate('order')
       .populate('retailer', 'shopName ownerName phoneNumber address')
       .populate('salesman', 'username')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json({ success: true, data: deliveries });
   } catch (err) {
     res.status(500).json({ message: err.message });

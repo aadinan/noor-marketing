@@ -56,8 +56,11 @@ exports.createProjectQuotation = async (req, res) => {
   }
 };
 
+const { getPaginationParams } = require('../utils/sanitizeQuery');
+
 exports.getProjectOrders = async (req, res) => {
   try {
+    const { limit, skip } = getPaginationParams(req, 100, 200);
     let query = {};
     if (req.user.role === 'Salesman') {
       query.salesman = req.user._id;
@@ -65,7 +68,10 @@ exports.getProjectOrders = async (req, res) => {
     const projects = await ProjectOrder.find(query)
       .populate('salesman', 'username')
       .populate('retailer', 'shopName')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
     res.json({ success: true, data: projects });
   } catch (err) {
     res.status(500).json({ message: err.message });

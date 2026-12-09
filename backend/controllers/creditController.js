@@ -179,22 +179,54 @@ exports.sendCreditReminders = async (req, res) => {
       });
     }
 
-    const results = [];
+    const uniqueTargets = [];
+    const seenIds = new Set();
     for (const row of targets.slice(0, 50)) {
-      const message = buildPaymentReminderMessage(row);
-      const delivery = await sendWhatsAppTextMessage({
-        to: row.phoneNumber,
-        message,
-      });
-      results.push({
-        retailerId: row._id,
-        shopName: row.shopName,
-        phoneNumber: row.phoneNumber,
-        outstandingBalance: row.outstandingBalance,
-        daysOverdue: row.daysOverdue,
-        ...delivery,
-      });
+      const id = String(row._id);
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      uniqueTargets.push(row);
     }
+
+    // Bounded-concurrency async dispatch (5 workers in parallel) with per-item error isolation
+    const CONCURRENCY = 5;
+    const results = new Array(uniqueTargets.length);
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < uniqueTargets.length) {
+        const index = cursor++;
+        const row = uniqueTargets[index];
+        try {
+          const message = buildPaymentReminderMessage(row);
+          const delivery = await sendWhatsAppTextMessage({
+            to: row.phoneNumber,
+            message,
+          });
+          results[index] = {
+            retailerId: row._id,
+            shopName: row.shopName,
+            phoneNumber: row.phoneNumber,
+            outstandingBalance: row.outstandingBalance,
+            daysOverdue: row.daysOverdue,
+            ...delivery,
+          };
+        } catch (err) {
+          results[index] = {
+            retailerId: row._id,
+            shopName: row.shopName,
+            phoneNumber: row.phoneNumber,
+            outstandingBalance: row.outstandingBalance,
+            daysOverdue: row.daysOverdue,
+            sent: false,
+            error: err.message,
+          };
+        }
+      }
+    }
+
+    const workerCount = Math.min(CONCURRENCY, uniqueTargets.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
     const sentCount = results.filter((r) => r.sent).length;
     const cloudConfigured = results.some((r) => r.configured);

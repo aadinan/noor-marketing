@@ -2,15 +2,20 @@ const InventoryTransaction = require('../models/InventoryTransaction');
 const Product = require('../models/Product');
 const StockException = require('../models/StockException');
 const { runInventoryAnalysis } = require('../utils/inventoryEngine');
+const { getPaginationParams } = require('../utils/sanitizeQuery');
 
 // @desc    Get Transaction History for a single product
 // @route   GET /api/inventory/history/:productId
 // @access  Private
 exports.getTransactionHistory = async (req, res) => {
     try {
+        const { limit, skip } = getPaginationParams(req, 100, 200);
         const history = await InventoryTransaction.find({ productId: req.params.productId })
             .populate('user', 'username')
-            .sort({ createdAt: -1 });
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(limit)
+            .lean();
         res.json(history);
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -34,10 +39,16 @@ exports.triggerInventoryAnalysis = async (req, res) => {
 // @access  Private
 exports.getLowStockAlerts = async (req, res) => {
     try {
+        const { limit, skip } = getPaginationParams(req, 100, 200);
         const products = await Product.find({
+            isActive: { $ne: false },
             $expr: { $lte: ["$inventory.stockCount", "$metrics.reorderPoint"] },
             "metrics.classification": { $ne: "Dead" }
-        }).select('name sku inventory metrics');
+        })
+            .select('name sku inventory metrics')
+            .skip(skip)
+            .limit(limit)
+            .lean();
 
         res.json(products);
     } catch (error) {

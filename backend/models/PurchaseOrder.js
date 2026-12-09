@@ -27,4 +27,7 @@ const PurchaseOrderSchema = new mongoose.Schema({
 
 }, { timestamps: true });
 
+PurchaseOrderSchema.index({ supplier: 1, status: 1, createdAt: -1 });
+PurchaseOrderSchema.index({ status: 1, createdAt: -1 });
+
 module.exports = mongoose.model('PurchaseOrder', PurchaseOrderSchema);

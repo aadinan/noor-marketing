@@ -194,11 +194,17 @@ async function evaluateAllRetailers() {
 }
 
 /**
- * Weekly cron scheduler (Sunday 00:00).
+ * Weekly cron scheduler (Sunday 00:00) guarded by a MongoDB distributed lease
+ * so multi-replica deployments never run duplicate credit evaluations.
  */
 const runCreditEngine = () => {
+  const { acquireDistributedLock } = require('./distributedStore');
   return cron.schedule('0 0 * * 0', async () => {
     try {
+      const acquired = await acquireDistributedLock('weekly-credit-engine', 60 * 60);
+      if (!acquired) {
+        return; // Another replica holds the weekly lease
+      }
       await evaluateAllRetailers();
     } catch (err) {
       console.error('Credit engine scheduled run failed:', err.message);

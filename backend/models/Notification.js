@@ -9,4 +9,8 @@ const NotificationSchema = new mongoose.Schema({
   relatedModel: { type: String },
   isRead: { type: Boolean, default: false, index: true }
 }, { timestamps: true });
+
+NotificationSchema.index({ recipientId: 1, isRead: 1, createdAt: -1 });
+NotificationSchema.index({ recipientRole: 1, isRead: 1, createdAt: -1 });
+
 module.exports = mongoose.model('Notification', NotificationSchema);

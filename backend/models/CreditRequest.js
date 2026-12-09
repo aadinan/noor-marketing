@@ -4,8 +4,8 @@ const CreditRequestSchema = new mongoose.Schema({
   retailer: { type: mongoose.Schema.Types.ObjectId, ref: 'Retailer', required: true },
   requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }, // The Salesman
   
-  requestedAmount: { type: Number, required: true },
-  currentLimit: { type: Number, required: true },
+  requestedAmount: { type: Number, required: true, min: 0 },
+  currentLimit: { type: Number, required: true, min: 0 },
   
   reason: { type: String, required: true }, // e.g., "Big festival order coming up"
   
@@ -19,5 +19,8 @@ const CreditRequestSchema = new mongoose.Schema({
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, // The Admin
   reviewedAt: { type: Date }
 }, { timestamps: true });
+
+CreditRequestSchema.index({ status: 1, createdAt: -1 });
+CreditRequestSchema.index({ retailer: 1, createdAt: -1 });
 
 module.exports = mongoose.model('CreditRequest', CreditRequestSchema);
