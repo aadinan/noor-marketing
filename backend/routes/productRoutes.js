@@ -3,6 +3,7 @@ const router = express.Router();
 const {
   createProduct,
   getProducts,
+  getProductByBarcode,
   updateProduct,
   updateStock,
   getReorderReport
@@ -12,9 +13,10 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 // 1. Get all products (Searchable) - Open to all logged-in staff
 router.get('/', protect, authorize('Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin'), getProducts);
 
-// 2. Scientific Reorder Report for Manager Dashboard
+// 2. Scientific Reorder Report & Barcode Lookup
 // NOTE: Must come BEFORE /:id routes to avoid being swallowed as a param
 router.get('/reorder-report', protect, authorize('Manager', 'Boss', 'Admin'), getReorderReport);
+router.get('/barcode/:barcode', protect, authorize('Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin'), getProductByBarcode);
 
 // 3. Add a new product - Warehouse, Manager, and Boss
 router.post('/', protect, authorize('Warehouse', 'Manager', 'Boss', 'Admin'), createProduct);

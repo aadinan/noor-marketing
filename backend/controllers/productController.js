@@ -116,6 +116,40 @@ exports.getProducts = async (req, res) => {
   }
 };
 
+// @desc    Lookup single product by barcode, SKU, or productCode (F-13)
+// @route   GET /api/products/barcode/:barcode
+// @access  Private
+exports.getProductByBarcode = async (req, res) => {
+  try {
+    const rawCode = String(req.params.barcode || '').trim();
+    if (!rawCode) {
+      return res.status(400).json({ success: false, message: 'Barcode or SKU is required.' });
+    }
+
+    const upperCode = rawCode.toUpperCase();
+    const product = await Product.findOne({
+      $or: [
+        { sku: upperCode },
+        { productCode: upperCode },
+        { sku: rawCode },
+        { productCode: rawCode },
+      ],
+    }).lean();
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: 'Product not found' });
+    }
+
+    res.json({
+      ...product,
+      success: true,
+      data: product,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 // @desc    Update product stock or details
 // @route   PUT /api/products/:id
 // @access  Private (Admin, Manager, Warehouse)

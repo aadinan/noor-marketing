@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import api from '../api/axios';
 import { toast } from 'react-toastify';
 import {
@@ -27,8 +27,10 @@ const CollectionForm = () => {
   const [discountAmount, setDiscountAmount] = useState('');
   const [shopModalOpen, setShopModalOpen] = useState(false);
 
-  // Offline Handling
+  // Offline Handling & Idempotent Retry State
   const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [submitting, setSubmitting] = useState(false);
+  const pendingSyncIdRef = useRef(null);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -75,10 +77,16 @@ const CollectionForm = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
 
     const calculatedDiscount = calculateDiscount();
 
-    const clientSyncId = generateClientSyncId();
+    // Preserve a stable clientSyncId across manual retries of the same form submission
+    if (!pendingSyncIdRef.current) {
+      pendingSyncIdRef.current = generateClientSyncId();
+    }
+    const clientSyncId = pendingSyncIdRef.current;
+
     const payload = {
       clientSyncId,
       clientType,
@@ -95,41 +103,52 @@ const CollectionForm = () => {
       enqueueOfflineCollection(payload);
       toast.warning("Saved Offline! Will sync when internet returns.");
       resetForm();
-    } else {
-      // Node: SyncAPI
-      try {
-        const res = await api.post('/collections', payload, {
-          headers: { 'Idempotency-Key': clientSyncId },
-        });
+      return;
+    }
 
-        // Node: CheckLimit & RemoteAppr Alerts
-        if (res.data.message && res.data.message.includes("Approval")) {
-          toast.info("Payment saved. Discount is pending Manager Approval.");
-        } else {
-          toast.success("Collection Recorded Successfully!");
-        }
+    setSubmitting(true);
+    try {
+      const res = await api.post('/collections', payload, {
+        headers: { 'Idempotency-Key': clientSyncId },
+      });
 
-        const shop = retailers.find(r => r._id === selectedId);
-        const dateStr = new Date().toLocaleDateString();
-        const receiptText = `Receipt from Noor Marketing\n-------------------\nShop: ${shop?.shopName || 'Client'}\nAmount Received: ₹${amount}\nMode: ${mode}\nDate: ${dateStr}\nThank you for your payment!`;
-        if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(receiptText).catch(() => {});
-          toast.info('Receipt text copied to clipboard for WhatsApp sharing.');
-        }
-
-        resetForm();
-
-        const user = JSON.parse(localStorage.getItem('user') || '{}');
-        const role = user.role || 'Salesman';
-        const ROLE_HOME = { Boss: '/boss', Admin: '/admin', Manager: '/manager', Salesman: '/sales', Warehouse: '/warehouse' };
-        navigate(ROLE_HOME[role] || '/');
-      } catch {
-        toast.error("Transaction Failed");
+      if (res.data.message && res.data.message.includes("Approval")) {
+        toast.info("Payment saved. Discount is pending Manager Approval.");
+      } else {
+        toast.success("Collection Recorded Successfully!");
       }
+
+      const shop = retailers.find(r => r._id === selectedId);
+      const dateStr = new Date().toLocaleDateString();
+      const receiptText = `Receipt from Noor Marketing\n-------------------\nShop: ${shop?.shopName || 'Client'}\nAmount Received: ₹${amount}\nMode: ${mode}\nDate: ${dateStr}\nThank you for your payment!`;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(receiptText).catch(() => {});
+        toast.info('Receipt text copied to clipboard for WhatsApp sharing.');
+      }
+
+      resetForm();
+
+      const user = JSON.parse(localStorage.getItem('user') || '{}');
+      const role = user.role || 'Salesman';
+      const ROLE_HOME = { Boss: '/boss', Admin: '/admin', Manager: '/manager', Salesman: '/sales', Warehouse: '/warehouse' };
+      navigate(ROLE_HOME[role] || '/');
+    } catch (err) {
+      const status = err?.response?.status;
+      // Enqueue on network failure or 5xx/408/429 server unavailability with the SAME clientSyncId
+      if (!status || status >= 500 || status === 408 || status === 429) {
+        enqueueOfflineCollection({ ...payload, isOffline: true });
+        toast.warning("Connection interrupted. Saved offline and will auto-sync safely.");
+        resetForm();
+      } else {
+        toast.error(err?.response?.data?.message || "Transaction Failed");
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const resetForm = () => {
+    pendingSyncIdRef.current = null;
     setAmount('');
     setRefNum('');
     setDiscountPercent('');
@@ -258,8 +277,11 @@ const CollectionForm = () => {
         </div>
 
         {/* Submit Button */}
-        <button className="w-full bg-green-600 active:bg-green-700 text-white font-bold py-4 rounded-xl shadow-lg shadow-green-200 flex items-center justify-center gap-2">
-          <CheckCircle /> Save Collection
+        <button
+          disabled={submitting}
+          className="w-full bg-green-600 active:bg-green-700 disabled:opacity-60 text-white font-bold py-4 rounded-xl shadow-lg shadow-green-200 flex items-center justify-center gap-2"
+        >
+          <CheckCircle /> {submitting ? 'Saving...' : 'Save Collection'}
         </button>
 
       </form>

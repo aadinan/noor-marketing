@@ -6,6 +6,7 @@ class Retailer {
   final String? ownerName;
   final double? outstandingBalance;
   final double? creditLimit;
+  final bool creditFrozen;
   final String? gstNumber;
   final Map<String, dynamic>? address;
   final int? trustScore;
@@ -16,6 +17,7 @@ class Retailer {
     this.ownerName,
     this.outstandingBalance,
     this.creditLimit,
+    this.creditFrozen = false,
     this.gstNumber,
     this.address,
     this.trustScore,
@@ -23,15 +25,16 @@ class Retailer {
 
   factory Retailer.fromJson(Map<String, dynamic> json) {
     return Retailer(
-      id: json['_id'],
-      shopName: json['shopName'],
-      ownerName: json['ownerName'],
+      id: (json['_id'] ?? json['id'] ?? '').toString(),
+      shopName: json['shopName']?.toString(),
+      ownerName: json['ownerName']?.toString(),
       outstandingBalance: (json['outstandingBalance'] as num?)?.toDouble(),
       creditLimit: (json['creditLimit'] as num?)?.toDouble(),
-      gstNumber: json['gstNumber'],
-      address: json['address'] != null ? Map<String, dynamic>.from(json['address']) : null,
-      trustScore: (json['metrics'] != null && json['metrics']['trustScore'] != null)
-          ? json['metrics']['trustScore'] as int
+      creditFrozen: json['creditFrozen'] == true || json['creditFrozen'] == 1,
+      gstNumber: json['gstNumber']?.toString(),
+      address: json['address'] is Map ? Map<String, dynamic>.from(json['address']) : null,
+      trustScore: (json['metrics'] is Map && json['metrics']['trustScore'] != null)
+          ? (json['metrics']['trustScore'] as num).toInt()
           : null,
     );
   }
@@ -43,13 +46,13 @@ class Retailer {
       'ownerName': ownerName,
       'outstandingBalance': outstandingBalance,
       'creditLimit': creditLimit,
+      'creditFrozen': creditFrozen,
       'gstNumber': gstNumber,
       'address': address,
       'metrics': trustScore != null ? {'trustScore': trustScore} : null,
     };
   }
 
-  // Converts native object to SQLite Map representation where complex objects are stringified.
   Map<String, dynamic> toSqliteMap() {
     return {
       'id': id,
@@ -57,23 +60,24 @@ class Retailer {
       'ownerName': ownerName,
       'outstandingBalance': outstandingBalance,
       'creditLimit': creditLimit,
+      'creditFrozen': creditFrozen ? 1 : 0,
       'gstNumber': gstNumber,
       'address': address != null ? jsonEncode(address) : null,
       'trustScore': trustScore,
     };
   }
 
-  // Builds object from SQLite result payload.
   factory Retailer.fromSqliteMap(Map<String, dynamic> map) {
     return Retailer(
-      id: map['id'],
-      shopName: map['shopName'],
-      ownerName: map['ownerName'],
+      id: (map['id'] ?? '').toString(),
+      shopName: map['shopName']?.toString(),
+      ownerName: map['ownerName']?.toString(),
       outstandingBalance: (map['outstandingBalance'] as num?)?.toDouble(),
       creditLimit: (map['creditLimit'] as num?)?.toDouble(),
-      gstNumber: map['gstNumber'],
+      creditFrozen: map['creditFrozen'] == 1 || map['creditFrozen'] == true,
+      gstNumber: map['gstNumber']?.toString(),
       address: map['address'] != null ? jsonDecode(map['address']) as Map<String, dynamic> : null,
-      trustScore: map['trustScore'] as int?,
+      trustScore: (map['trustScore'] as num?)?.toInt(),
     );
   }
 }

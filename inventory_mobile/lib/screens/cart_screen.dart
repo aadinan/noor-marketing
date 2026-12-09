@@ -3,7 +3,7 @@ import 'dart:convert';
 import '../services/db_helper.dart';
 
 class CartScreen extends StatefulWidget {
-  final Map<String, dynamic> retailer; // Receives offline retailer data (id, creditLimit, outstanding)
+  final Map<String, dynamic> retailer; // Offline retailer data (id, creditLimit, outstandingBalance, creditFrozen)
 
   const CartScreen({super.key, required this.retailer});
 
@@ -14,9 +14,8 @@ class CartScreen extends StatefulWidget {
 class _CartScreenState extends State<CartScreen> {
   List<Map<String, dynamic>> _catalog = [];
   final List<Map<String, dynamic>> _cart = [];
-  String _searchQuery = "";
+  String _searchQuery = '';
   bool _isProcessing = false;
-  final TextEditingController _bypassCodeCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -24,22 +23,20 @@ class _CartScreenState extends State<CartScreen> {
     _loadCatalog();
   }
 
-  @override
-  void dispose() {
-    _bypassCodeCtrl.dispose();
-    super.dispose();
-  }
-
   void _loadCatalog() async {
     final db = await DatabaseHelper.instance.database;
     final products = await db.query('products');
+    if (!mounted) return;
     setState(() {
       _catalog = products;
     });
   }
 
   void _addToCart(Map<String, dynamic> product) {
-    int index = _cart.indexWhere((item) => item['id'] == product['id']);
+    final productId = product['id']?.toString() ?? '';
+    if (productId.isEmpty || productId.startsWith('quick-')) return;
+
+    final index = _cart.indexWhere((item) => item['id'] == productId);
     if (index >= 0) {
       setState(() {
         _cart[index]['quantity']++;
@@ -47,7 +44,8 @@ class _CartScreenState extends State<CartScreen> {
     } else {
       setState(() {
         _cart.add({
-          'id': product['id'],
+          'id': productId,
+          'product': productId,
           'name': product['name'],
           'price': product['price'],
           'quantity': 1,
@@ -57,95 +55,54 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   double get _cartTotal {
-    return _cart.fold(0, (sum, item) => sum + (item['price'] * item['quantity']));
+    return _cart.fold(0.0, (sum, item) => sum + ((item['price'] as num) * (item['quantity'] as num)));
   }
 
-  bool get _isYellowAlert {
-    double outstanding = (widget.retailer['outstandingBalance'] as num?)?.toDouble() ?? 0.0;
-    double limit = (widget.retailer['creditLimit'] as num?)?.toDouble() ?? 10000.0;
+  bool get _isCreditFrozen {
+    final raw = widget.retailer['creditFrozen'];
+    return raw == true || raw == 1;
+  }
+
+  bool get _isOverCreditLimit {
+    final outstanding = (widget.retailer['outstandingBalance'] as num?)?.toDouble() ?? 0.0;
+    final limit = (widget.retailer['creditLimit'] as num?)?.toDouble() ?? 10000.0;
     return (outstanding + _cartTotal) > limit;
-  }
-
-  Future<String?> _showBypassDialog() async {
-    _bypassCodeCtrl.clear();
-    String? pin;
-    await showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text("⚠️ YELLOW ALERT"),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text("Credit limit exceeded for ${widget.retailer['shopName'] ?? 'Shop'}.\nPlease enter Manager PIN to proceed."),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _bypassCodeCtrl,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: "Manager PIN",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, null),
-              child: const Text("Cancel"),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final enteredPin = _bypassCodeCtrl.text.trim();
-                if (enteredPin.isNotEmpty) {
-                  pin = enteredPin;
-                  Navigator.pop(context);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text("Please enter Manager PIN")),
-                  );
-                }
-              },
-              child: const Text("Submit PIN"),
-            )
-          ],
-        );
-      },
-    );
-    return pin;
   }
 
   void _placeOfflineOrder() async {
     if (_cart.isEmpty) return;
 
-    String? managerPin;
-    if (_isYellowAlert) {
-      // Credit Limit Enforcement: Block unless manager PIN is provided
-      managerPin = await _showBypassDialog();
-      if (managerPin == null || managerPin.isEmpty) return;
+    if (_isCreditFrozen) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Credit is frozen for this retailer. Contact Manager to unfreeze before placing Credit orders.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
     }
 
     setState(() => _isProcessing = true);
 
     try {
-      final itemsPayload = managerPin != null
-          ? jsonEncode({'items': _cart, 'managerPin': managerPin})
-          : jsonEncode(_cart);
-
       final orderData = {
         'clientSyncId': DatabaseHelper.generateUuid(),
         'retailerId': widget.retailer['id'] ?? widget.retailer['_id'],
-        'itemsJson': itemsPayload,
+        'itemsJson': jsonEncode(_cart),
         'totalValue': _cartTotal,
         'status': 'Pending',
+        'syncStatus': 'PENDING',
+        'retryCount': 0,
         'timestamp': DateTime.now().toIso8601String(),
       };
 
       await DatabaseHelper.instance.addOfflineOrder(orderData);
-      
+
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Order Saved Offline Successfully!')));
+      final msg = _isOverCreditLimit
+          ? 'Order queued offline (will hold for Manager Credit Approval on sync).'
+          : 'Order saved offline successfully!';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
@@ -155,66 +112,35 @@ class _CartScreenState extends State<CartScreen> {
     }
   }
 
-  void _showQuickAddDialog() {
-    final TextEditingController nameCtrl = TextEditingController();
-    final TextEditingController priceCtrl = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: const Text("⚡ Quick Add Item"),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: "Item Name")),
-              TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Price")),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text("Cancel")),
-            ElevatedButton(
-              onPressed: () {
-                if (nameCtrl.text.isNotEmpty && priceCtrl.text.isNotEmpty) {
-                  _addToCart({
-                    'id': 'quick-${DateTime.now().millisecondsSinceEpoch}',
-                    'name': nameCtrl.text,
-                    'price': double.tryParse(priceCtrl.text) ?? 0.0,
-                  });
-                  Navigator.pop(context);
-                }
-              },
-              child: const Text("Add to Cart"),
-            )
-          ],
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    var filtered = _catalog.where((p) => p['name'].toString().toLowerCase().contains(_searchQuery.toLowerCase())).toList();
+    final filtered = _catalog
+        .where((p) => p['name'].toString().toLowerCase().contains(_searchQuery.toLowerCase()))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
         title: Text("Fast Cart - ${widget.retailer['shopName'] ?? 'Shop'}"),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.flash_on, color: Colors.amber),
-            tooltip: 'Quick Add Item',
-            onPressed: _showQuickAddDialog,
-          ),
-        ],
       ),
       body: Column(
         children: [
+          if (_isCreditFrozen)
+            Container(
+              width: double.infinity,
+              color: Colors.red.shade100,
+              padding: const EdgeInsets.all(10),
+              child: const Text(
+                'Credit Frozen: Credit orders are blocked until Manager unfreezes this account.',
+                style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+              ),
+            ),
           // 1. Search Bar
           Padding(
             padding: const EdgeInsets.all(8.0),
             child: TextField(
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: "Search items...",
+                hintText: 'Search catalog items...',
                 border: OutlineInputBorder(),
               ),
               onChanged: (val) => setState(() => _searchQuery = val),
@@ -226,9 +152,9 @@ class _CartScreenState extends State<CartScreen> {
             child: ListView.builder(
               itemCount: filtered.length,
               itemBuilder: (context, i) {
-                var p = filtered[i];
+                final p = filtered[i];
                 return ListTile(
-                  title: Text(p['name'] ?? ''),
+                  title: Text(p['name']?.toString() ?? ''),
                   subtitle: Text("Price: ₹${p['price']} | Stock: ${p['stockCount']}"),
                   trailing: IconButton(
                     icon: const Icon(Icons.add_shopping_cart, color: Colors.blue),
@@ -246,16 +172,18 @@ class _CartScreenState extends State<CartScreen> {
               children: [
                 const Padding(
                   padding: EdgeInsets.all(8.0),
-                  child: Text("Current Cart", style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: Text('Current Cart', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
                 Expanded(
                   child: ListView.builder(
                     itemCount: _cart.length,
                     itemBuilder: (context, i) {
-                      var c = _cart[i];
+                      final c = _cart[i];
                       return ListTile(
-                        title: Text(c['name']),
-                        trailing: Text("${c['quantity']} x ₹${c['price']} = ₹${(c['price'] * c['quantity']).toStringAsFixed(2)}"),
+                        title: Text(c['name']?.toString() ?? ''),
+                        trailing: Text(
+                          "${c['quantity']} x ₹${c['price']} = ₹${((c['price'] as num) * (c['quantity'] as num)).toStringAsFixed(2)}",
+                        ),
                       );
                     },
                   ),
@@ -268,22 +196,32 @@ class _CartScreenState extends State<CartScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text("Total: ₹${_cartTotal.toStringAsFixed(2)}", style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                          if (_isYellowAlert)
-                            const Text("Credit Limit Exceeded!", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                          Text(
+                            'Total: ₹${_cartTotal.toStringAsFixed(2)}',
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                          ),
+                          if (_isOverCreditLimit)
+                            const Text(
+                              'Over Credit Limit (Pending Approval)',
+                              style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, fontSize: 12),
+                            ),
                         ],
                       ),
                       ElevatedButton(
-                        onPressed: _isProcessing ? null : _placeOfflineOrder,
-                        style: ElevatedButton.styleFrom(backgroundColor: _isYellowAlert ? Colors.orange : Colors.green),
-                        child: _isProcessing ? const CircularProgressIndicator() : const Text("PLACE ORDER"),
-                      )
+                        onPressed: (_isProcessing || _isCreditFrozen) ? null : _placeOfflineOrder,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _isOverCreditLimit ? Colors.orange : Colors.green,
+                        ),
+                        child: _isProcessing
+                            ? const CircularProgressIndicator()
+                            : const Text('PLACE ORDER'),
+                      ),
                     ],
                   ),
-                )
+                ),
               ],
             ),
-          )
+          ),
         ],
       ),
     );
