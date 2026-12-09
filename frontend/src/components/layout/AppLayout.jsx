@@ -3,7 +3,8 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingCart, FileText, Users, Package,
   BarChart2, Settings, ChevronLeft, ChevronRight, Bell,
-  Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck, RefreshCw, Gift, Tags
+  Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck, RefreshCw, Gift, Tags,
+  Boxes, ArrowLeftRight, RotateCcw
 } from 'lucide-react';
 import api from '../../api/axios';
 
@@ -13,6 +14,9 @@ const NAV_ITEMS = [
   { label: 'Estimates & Quotes', icon: FileText, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/estimates' },
   { label: 'Retailers', icon: Users, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/retailers' },
   { label: 'Inventory', icon: Package, roles: ['Boss', 'Admin', 'Manager', 'Warehouse'], href: '/inventory' },
+  { label: 'WMS Batches', icon: Boxes, roles: ['Boss', 'Admin', 'Manager', 'Warehouse'], href: '/wms/batches' },
+  { label: 'Stock Transfers', icon: ArrowLeftRight, roles: ['Boss', 'Admin', 'Manager', 'Warehouse'], href: '/wms/transfers' },
+  { label: 'RMA Returns', icon: RotateCcw, roles: ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman'], href: '/returns' },
   { label: 'Deliveries', icon: Truck, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/delivery' },
   { label: 'Analytics', icon: BarChart2, roles: ['Boss', 'Admin', 'Manager'], href: '/eod-report' },
   { label: 'Vyapar Sync', icon: RefreshCw, roles: ['Boss', 'Admin', 'Manager'], href: '/vyapar-sync' },

@@ -20,6 +20,19 @@ const InventoryTransactionSchema = new mongoose.Schema({
   quantity: { type: Number, required: true }, // e.g., +50 or -10
   
   // Logic for Warehouse mapping changes
+  warehouseId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Warehouse',
+    default: null,
+    index: true
+  },
+  batchId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'StockBatch',
+    default: null,
+    index: true
+  },
+  unitCost: { type: Number, default: null, min: 0 },
   fromLocation: String, // "Zone 1 > Rack A"
   toLocation: String,   // "Zone 1 > Rack B" (Used for transfers)
 

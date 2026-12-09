@@ -22,6 +22,11 @@ import {
   getBudgetUtilization,
   getTierBadgeClass,
 } from '../src/utils/pricingHelper.js';
+import {
+  getExpiryUrgency,
+  getTransferStatusBadge,
+  getReturnStatusBadge,
+} from '../src/utils/wmsHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -144,5 +149,30 @@ describe('Frontend Core: API Client & Route Guard Invariants', () => {
     const schemeSrc = fs.readFileSync(path.join(__dirname, '../src/pages/TradeSchemeManager.jsx'), 'utf8');
     assert.doesNotMatch(schemeSrc, /window\.(alert|confirm|prompt)\(/);
     assert.match(schemeSrc, /ConfirmDialog/);
+  });
+
+  it('D2 wmsHelper classifies expiry urgency and transfer/RMA status badges accurately', () => {
+    const now = new Date('2026-06-01T00:00:00Z');
+    assert.equal(getExpiryUrgency('2026-05-15T00:00:00Z', now).bucket, 'EXPIRED');
+    assert.equal(getExpiryUrgency('2026-06-20T00:00:00Z', now).bucket, 'CRITICAL_30');
+    assert.equal(getExpiryUrgency('2026-07-15T00:00:00Z', now).bucket, 'WARN_60');
+    assert.equal(getExpiryUrgency('2026-08-15T00:00:00Z', now).bucket, 'WATCH_90');
+    assert.equal(getExpiryUrgency('2027-01-01T00:00:00Z', now).bucket, 'HEALTHY');
+    assert.equal(getExpiryUrgency(null, now).bucket, 'NO_EXPIRY');
+    assert.equal(getTransferStatusBadge('IN_TRANSIT').label, 'In Transit');
+    assert.equal(getReturnStatusBadge('SETTLED').label, 'Settled (CN)');
+  });
+
+  it('D2 WMS & RMA pages are routed with Title Case RBAC and zero browser dialogs', () => {
+    const appSrc = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+    assert.match(appSrc, /path="\/wms\/batches"/);
+    assert.match(appSrc, /path="\/wms\/transfers"/);
+    assert.match(appSrc, /path="\/returns"/);
+
+    for (const page of ['BatchExpiryManager.jsx', 'StockTransferManager.jsx', 'ReturnRMAManager.jsx']) {
+      const src = fs.readFileSync(path.join(__dirname, `../src/pages/${page}`), 'utf8');
+      assert.doesNotMatch(src, /window\.(alert|confirm|prompt)\(/);
+      assert.match(src, /ConfirmDialog/);
+    }
   });
 });

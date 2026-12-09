@@ -154,6 +154,10 @@ const beatRoutes = require('./routes/beatRoutes');
 const vyaparRoutes = require('./routes/vyaparRoutes');
 const rateSheetRoutes = require('./routes/rateSheetRoutes');
 const tradeSchemeRoutes = require('./routes/tradeSchemeRoutes');
+const warehouseRoutes = require('./routes/warehouseRoutes');
+const batchRoutes = require('./routes/batchRoutes');
+const transferRoutes = require('./routes/transferRoutes');
+const returnRoutes = require('./routes/returnRoutes');
 
 // Import Error Handler
 const { errorHandler } = require('./middleware/errorHandler');
@@ -184,6 +188,10 @@ app.use('/api/beats', beatRoutes);
 app.use('/api/connectors/vyapar', vyaparRoutes);
 app.use('/api/rate-sheets', rateSheetRoutes);
 app.use('/api/schemes', tradeSchemeRoutes);
+app.use('/api/warehouses', warehouseRoutes);
+app.use('/api/batches', batchRoutes);
+app.use('/api/transfers', transferRoutes);
+app.use('/api/returns', returnRoutes);
 
 // Serve built frontend static assets & SPA fallback (Express 5 compatible)
 const frontendDistPath = path.join(__dirname, '../frontend/dist');

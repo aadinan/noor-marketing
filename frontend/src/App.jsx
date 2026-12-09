@@ -39,6 +39,9 @@ const CreditAgingPage = lazy(() => import('./pages/CreditAgingPage'));
 const VyaparSyncConsole = lazy(() => import('./pages/VyaparSyncConsole'));
 const RateSheetManager = lazy(() => import('./pages/RateSheetManager'));
 const TradeSchemeManager = lazy(() => import('./pages/TradeSchemeManager'));
+const BatchExpiryManager = lazy(() => import('./pages/BatchExpiryManager'));
+const StockTransferManager = lazy(() => import('./pages/StockTransferManager'));
+const ReturnRMAManager = lazy(() => import('./pages/ReturnRMAManager'));
 
 function App() {
   useEffect(() => {
@@ -218,6 +221,24 @@ function App() {
           <Route path="/schemes" element={
             <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
               <TradeSchemeManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/wms/batches" element={
+            <ProtectedRoute allowedRoles={['Warehouse', 'Manager', 'Boss', 'Admin']}>
+              <BatchExpiryManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/wms/transfers" element={
+            <ProtectedRoute allowedRoles={['Warehouse', 'Manager', 'Boss', 'Admin']}>
+              <StockTransferManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/returns" element={
+            <ProtectedRoute allowedRoles={['Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin']}>
+              <ReturnRMAManager />
             </ProtectedRoute>
           } />
 

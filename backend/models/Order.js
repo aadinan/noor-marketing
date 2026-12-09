@@ -15,6 +15,13 @@ const OrderSchema = new mongoose.Schema({
     subTotal: { type: Number, required: true },
     isFreeItem: { type: Boolean, default: false },
     rateSheetApplied: { type: mongoose.Schema.Types.ObjectId, ref: 'RateSheet', default: null },
+    batchAllocations: [{
+      batchId: { type: mongoose.Schema.Types.ObjectId, ref: 'StockBatch' },
+      batchNumber: { type: String },
+      warehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse' },
+      quantity: { type: Number, min: 1 },
+      unitCost: { type: Number, default: 0 },
+    }],
     
     // --- NEW: WAREHOUSE SNAPSHOT ---
     // This string (e.g., "Zone 1 > Rack A") is saved when order is placed.

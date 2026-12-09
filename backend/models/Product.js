@@ -14,6 +14,18 @@ const ProductSchema = new mongoose.Schema({
   basePrice: { type: Number, required: true, min: 0 }, // Wholesale Price
   mrp: { type: Number, required: true, min: 0 }, 
   isActive: { type: Boolean, default: true },
+  trackingMode: {
+    type: String,
+    enum: ['NONE', 'BATCH', 'SERIAL'],
+    default: 'NONE',
+    index: true
+  },
+  minShelfLifeDays: { type: Number, default: 0, min: 0 },
+  valuationMethod: {
+    type: String,
+    enum: ['FIFO', 'WEIGHTED_AVG'],
+    default: 'FIFO'
+  },
 
   // --- 3. WAREHOUSE & INVENTORY ---
   inventory: {

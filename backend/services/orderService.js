@@ -5,10 +5,15 @@ const Delivery = require('../models/Delivery');
 const InventoryTransaction = require('../models/InventoryTransaction');
 const AuditLog = require('../models/AuditLog');
 const TradeScheme = require('../models/TradeScheme');
+const StockBatch = require('../models/StockBatch');
 const {
   evaluateCartPricingAndSchemes,
   round2,
 } = require('./pricingAndSchemeService');
+const {
+  allocateBatchFEFO,
+  calculateInventoryCOGS,
+} = require('./wmsService');
 const {
   assertValidOrderTransition,
   assertGenericStatusEndpointAllowed,
@@ -182,8 +187,37 @@ async function createOrderAtomic({
     const skippedFreeSchemeIds = new Set();
 
     if (!isOverLimit) {
-      // 1. Reserve paid items atomically (hard-fail 400 if insufficient stock)
-      for (const item of evalRes.pricedItems) {
+      // Bulk-load ACTIVE StockBatches only for batch/serial-tracked SKUs (zero N+1, opt-in)
+      const trackedProductIds = [...new Set(
+        [...evalRes.pricedItems, ...pendingFreeItems]
+          .map((it) => String(it.product))
+          .filter((pid) => {
+            const p = productMap.get(pid);
+            return p && p.trackingMode && p.trackingMode !== 'NONE';
+          })
+      )];
+      const batchesByProduct = new Map();
+      if (trackedProductIds.length > 0) {
+        const activeBatches = await StockBatch.find({
+          product: { $in: trackedProductIds },
+          status: 'ACTIVE',
+          qtyAvailable: { $gt: 0 },
+        })
+          .session(session || null)
+          .lean();
+        for (const b of activeBatches) {
+          const pid = String(b.product);
+          if (!batchesByProduct.has(pid)) batchesByProduct.set(pid, []);
+          batchesByProduct.get(pid).push({ ...b });
+        }
+      }
+
+      // 1. Reserve paid items atomically (hard-fail 400 if stock short; 409 if tracked FEFO batch stock short)
+      for (let idx = 0; idx < evalRes.pricedItems.length; idx += 1) {
+        const item = evalRes.pricedItems[idx];
+        const prod = productMap.get(String(item.product));
+        const isTracked = Boolean(prod?.trackingMode && prod.trackingMode !== 'NONE');
+
         const updated = await Product.findOneAndUpdate(
           {
             _id: item.product,
@@ -193,7 +227,7 @@ async function createOrderAtomic({
           withSession(session, { new: true })
         );
         if (!updated) {
-          const productName = productMap.get(String(item.product))?.name || item.product;
+          const productName = prod?.name || item.product;
           const err = new Error(`Insufficient stock for ${productName}`);
           err.statusCode = 400;
           throw err;
@@ -203,15 +237,111 @@ async function createOrderAtomic({
             $inc: { 'inventory.stockCount': item.quantity },
           });
         });
-        reservedTxDocs.push({
-          productId: item.product,
-          quantity: -item.quantity,
-          reason: sourceReason,
-        });
+
+        if (isTracked) {
+          const prodBatches = batchesByProduct.get(String(item.product)) || [];
+          const fefo = allocateBatchFEFO({
+            batches: prodBatches,
+            requiredQty: item.quantity,
+            minShelfLifeDays: prod.minShelfLifeDays || 0,
+          });
+          if (!fefo.fulfilled) {
+            const err = new Error(
+              `Insufficient non-expired FEFO batch stock for ${prod.name} (short by ${fefo.shortfallQty})`
+            );
+            err.statusCode = 409;
+            throw err;
+          }
+
+          const cogs = calculateInventoryCOGS({
+            method: prod.valuationMethod || 'FIFO',
+            layers: prodBatches,
+            qtyOut: item.quantity,
+          });
+
+          const itemAllocations = [];
+          for (const alloc of fefo.allocations) {
+            const decBatch = await StockBatch.findOneAndUpdate(
+              {
+                _id: alloc.batchId,
+                status: 'ACTIVE',
+                qtyAvailable: { $gte: alloc.quantity },
+              },
+              { $inc: { qtyAvailable: -alloc.quantity } },
+              withSession(session, { new: true })
+            );
+            if (!decBatch) {
+              const err = new Error(`Concurrent batch depletion for ${prod.name} (${alloc.batchNumber})`);
+              err.statusCode = 409;
+              throw err;
+            }
+            if (decBatch.qtyAvailable === 0) {
+              await StockBatch.findByIdAndUpdate(decBatch._id, { $set: { status: 'DEPLETED' } }, withSession(session));
+            }
+            registerCompensation(async () => {
+              await StockBatch.findByIdAndUpdate(decBatch._id, {
+                $inc: { qtyAvailable: alloc.quantity },
+                $set: { status: 'ACTIVE' },
+              });
+            });
+
+            // Mirror deduction in local batchesByProduct snapshot for subsequent lines (e.g. free SKU)
+            const localRef = prodBatches.find((b) => String(b._id) === String(alloc.batchId));
+            if (localRef) localRef.qtyAvailable = Math.max(0, Number(localRef.qtyAvailable) - alloc.quantity);
+
+            const allocUnitCost = prod.valuationMethod === 'WEIGHTED_AVG' ? cogs.unitCost : alloc.unitCost;
+            itemAllocations.push({
+              batchId: alloc.batchId,
+              batchNumber: alloc.batchNumber,
+              warehouseId: alloc.warehouseId,
+              quantity: alloc.quantity,
+              unitCost: allocUnitCost,
+            });
+
+            reservedTxDocs.push({
+              productId: item.product,
+              quantity: -alloc.quantity,
+              warehouseId: alloc.warehouseId,
+              batchId: alloc.batchId,
+              unitCost: allocUnitCost,
+              reason: `${sourceReason} (FEFO ${alloc.batchNumber})`,
+            });
+          }
+
+          if (orderItems[idx]) {
+            orderItems[idx].batchAllocations = itemAllocations;
+          }
+        } else {
+          reservedTxDocs.push({
+            productId: item.product,
+            quantity: -item.quantity,
+            unitCost: round2(prod?.basePrice ?? item.unitPrice ?? 0),
+            reason: sourceReason,
+          });
+        }
       }
 
       // 2. Reserve free-SKU items atomically (skip with warning if free stock short)
       for (const fi of pendingFreeItems) {
+        const prod = productMap.get(String(fi.product));
+        const isTracked = Boolean(prod?.trackingMode && prod.trackingMode !== 'NONE');
+
+        if (isTracked) {
+          const prodBatches = batchesByProduct.get(String(fi.product)) || [];
+          const fefo = allocateBatchFEFO({
+            batches: prodBatches,
+            requiredQty: fi.quantity,
+            minShelfLifeDays: prod.minShelfLifeDays || 0,
+          });
+          if (!fefo.fulfilled) {
+            skippedFreeSchemeIds.add(String(fi.schemeId));
+            warnings.push(
+              `Skipped free SKU '${fi.productName}' (qty ${fi.quantity}) due to insufficient non-expired batch stock.`
+            );
+            continue;
+          }
+        }
+
         const updated = await Product.findOneAndUpdate(
           {
             _id: fi.product,
@@ -232,6 +362,57 @@ async function createOrderAtomic({
             $inc: { 'inventory.stockCount': fi.quantity },
           });
         });
+
+        const freeAllocations = [];
+        if (isTracked) {
+          const prodBatches = batchesByProduct.get(String(fi.product)) || [];
+          const fefo = allocateBatchFEFO({
+            batches: prodBatches,
+            requiredQty: fi.quantity,
+            minShelfLifeDays: prod.minShelfLifeDays || 0,
+          });
+          for (const alloc of fefo.allocations) {
+            const decBatch = await StockBatch.findOneAndUpdate(
+              { _id: alloc.batchId, status: 'ACTIVE', qtyAvailable: { $gte: alloc.quantity } },
+              { $inc: { qtyAvailable: -alloc.quantity } },
+              withSession(session, { new: true })
+            );
+            if (decBatch) {
+              if (decBatch.qtyAvailable === 0) {
+                await StockBatch.findByIdAndUpdate(decBatch._id, { $set: { status: 'DEPLETED' } }, withSession(session));
+              }
+              registerCompensation(async () => {
+                await StockBatch.findByIdAndUpdate(decBatch._id, {
+                  $inc: { qtyAvailable: alloc.quantity },
+                  $set: { status: 'ACTIVE' },
+                });
+              });
+              freeAllocations.push({
+                batchId: alloc.batchId,
+                batchNumber: alloc.batchNumber,
+                warehouseId: alloc.warehouseId,
+                quantity: alloc.quantity,
+                unitCost: alloc.unitCost,
+              });
+              reservedTxDocs.push({
+                productId: fi.product,
+                quantity: -alloc.quantity,
+                warehouseId: alloc.warehouseId,
+                batchId: alloc.batchId,
+                unitCost: alloc.unitCost,
+                reason: `${sourceReason} (Free Scheme SKU ${alloc.batchNumber})`,
+              });
+            }
+          }
+        } else {
+          reservedTxDocs.push({
+            productId: fi.product,
+            quantity: -fi.quantity,
+            unitCost: round2(prod?.basePrice ?? 0),
+            reason: `${sourceReason} (Free Scheme SKU)`,
+          });
+        }
+
         orderItems.push({
           product: fi.product,
           quantity: fi.quantity,
@@ -239,12 +420,8 @@ async function createOrderAtomic({
           subTotal: 0,
           isFreeItem: true,
           rateSheetApplied: null,
+          batchAllocations: freeAllocations,
           locationSnap: fi.locationSnap || 'Unassigned',
-        });
-        reservedTxDocs.push({
-          productId: fi.product,
-          quantity: -fi.quantity,
-          reason: `${sourceReason} (Free Scheme SKU)`,
         });
       }
       finalStatus = 'Processing';
@@ -345,6 +522,9 @@ async function createOrderAtomic({
         user: actorId || salesmanId,
         type: 'OUTWARD',
         quantity: item.quantity,
+        warehouseId: item.warehouseId || null,
+        batchId: item.batchId || null,
+        unitCost: item.unitCost !== undefined ? item.unitCost : null,
         reason: item.reason,
         referenceId: createdOrder._id.toString(),
       }));
@@ -625,6 +805,33 @@ async function cancelOrderAtomic({ orderId, reason, actorId, actorRole, ipAddres
         });
       }
 
+      // Restore any FEFO-allocated StockBatches atomically
+      const batchRestoreOps = [];
+      for (const item of order.items) {
+        for (const alloc of (item.batchAllocations || [])) {
+          if (!alloc.batchId || !alloc.quantity) continue;
+          batchRestoreOps.push({
+            updateOne: {
+              filter: { _id: alloc.batchId },
+              update: { $inc: { qtyAvailable: alloc.quantity }, $set: { status: 'ACTIVE' } },
+            },
+          });
+        }
+      }
+      if (batchRestoreOps.length > 0) {
+        await StockBatch.bulkWrite(batchRestoreOps, withSession(session));
+        registerCompensation(async () => {
+          await StockBatch.bulkWrite(
+            batchRestoreOps.map((op) => ({
+              updateOne: {
+                filter: op.updateOne.filter,
+                update: { $inc: { qtyAvailable: -op.updateOne.update.$inc.qtyAvailable } },
+              },
+            }))
+          );
+        });
+      }
+
       await Retailer.findByIdAndUpdate(
         order.retailer,
         { $inc: { outstandingBalance: -order.netPayable } },
@@ -636,14 +843,34 @@ async function cancelOrderAtomic({ orderId, reason, actorId, actorRole, ipAddres
         });
       });
 
-      const returnTxDocs = order.items.map((item) => ({
-        productId: item.product,
-        user: actorId,
-        type: 'RETURN',
-        quantity: item.quantity,
-        reason: `Order Cancelled: ${reason || 'Cancelled by user'}`,
-        referenceId: order._id.toString(),
-      }));
+      const returnTxDocs = [];
+      for (const item of order.items) {
+        if (Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0) {
+          for (const alloc of item.batchAllocations) {
+            returnTxDocs.push({
+              productId: item.product,
+              user: actorId,
+              type: 'RETURN',
+              quantity: alloc.quantity,
+              warehouseId: alloc.warehouseId || null,
+              batchId: alloc.batchId || null,
+              unitCost: alloc.unitCost ?? null,
+              reason: `Order Cancelled (${alloc.batchNumber}): ${reason || 'Cancelled by user'}`,
+              referenceId: order._id.toString(),
+            });
+          }
+        } else {
+          returnTxDocs.push({
+            productId: item.product,
+            user: actorId,
+            type: 'RETURN',
+            quantity: item.quantity,
+            unitCost: item.wholesalePriceAtTime ?? null,
+            reason: `Order Cancelled: ${reason || 'Cancelled by user'}`,
+            referenceId: order._id.toString(),
+          });
+        }
+      }
       if (returnTxDocs.length > 0) {
         await InventoryTransaction.insertMany(returnTxDocs, withSession(session));
       }

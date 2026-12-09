@@ -3,6 +3,7 @@ import api from '../api/axios';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { Package, Save, ArrowLeft, Layers, MapPin, DollarSign, Zap, Cpu, Settings, Ruler } from 'lucide-react';
+import { TRACKING_MODES, VALUATION_METHODS } from '../utils/wmsHelper';
 
 const AddProduct = () => {
   const navigate = useNavigate();
@@ -16,9 +17,12 @@ const AddProduct = () => {
     brand: 'Wipro', 
     category: 'Lighting LED', 
     
-    // 2. Pricing
+    // 2. Pricing & WMS Tracking
     basePrice: '', 
     mrp: '', 
+    trackingMode: 'NONE',
+    minShelfLifeDays: 0,
+    valuationMethod: 'FIFO',
     
     // 3. Inventory
     stockCount: '',
@@ -63,6 +67,9 @@ const AddProduct = () => {
       category: formData.category,
       basePrice: Number(formData.basePrice),
       mrp: Number(formData.mrp),
+      trackingMode: formData.trackingMode,
+      minShelfLifeDays: Math.max(0, Number(formData.minShelfLifeDays) || 0),
+      valuationMethod: formData.valuationMethod,
       inventory: {
         stockCount: Number(formData.stockCount),
         location: { 
@@ -168,6 +175,25 @@ const AddProduct = () => {
                     <option value="Teso">Teso</option>
                     <option value="Direct">Direct</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="label">WMS Tracking Mode</label>
+                  <select name="trackingMode" value={formData.trackingMode} onChange={handleChange} className="input-dark">
+                    {TRACKING_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="label">COGS Valuation</label>
+                  <select name="valuationMethod" value={formData.valuationMethod} onChange={handleChange} className="input-dark">
+                    {VALUATION_METHODS.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="label">Min Shelf Life (Days)</label>
+                  <input type="number" min="0" name="minShelfLifeDays" value={formData.minShelfLifeDays} onChange={handleChange} className="input-dark" placeholder="0" />
                 </div>
               </div>
             </div>
