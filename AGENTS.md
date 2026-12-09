@@ -19,7 +19,7 @@ These rules apply to all contributors and coding agents working across `backend/
 ## 3. Domain State Machines & Data Integrity
 - **Order FSM:** Every status mutation on `Order` MUST pass through `assertValidOrderTransition(currentStatus, nextStatus, userRole)` in `backend/utils/orderStateMachine.js`. Never allow arbitrary status jumps or bypass role checks.
 - **Atomic Multi-Document Writes:** Operations that mutate `Order`, `Product.stock`, `Retailer.outstandingBalance`, `InventoryTransaction`, or `AuditLog` together must use MongoDB sessions/transactions (or safe atomic conditional `$inc` guards when transactions are unavailable in standalone dev).
-- **Offline Sync Idempotency:** Offline orders and collections queued in IndexedDB (web) or SQLite (mobile) MUST carry a deterministic UUID `clientSyncId` backed by a sparse unique index on the backend so retries never duplicate orders or double-charge retailers.
+- **Offline Sync Idempotency:** Offline orders and collections queued in `localStorage` (web, with dead-letter quarantine) or SQLite v3 (mobile) MUST carry a deterministic UUID `clientSyncId` (and `Idempotency-Key` header) backed by a sparse unique index on the backend so retries never duplicate orders or double-charge retailers.
 
 ## 4. Database Performance & Query Hygiene
 - **Zero N+1 Queries:** Never run `findOne`/`save` inside `for` loops over order items or retailers. Use MongoDB aggregation pipelines (`$match`, `$group`, `$facet`) and `bulkWrite`.

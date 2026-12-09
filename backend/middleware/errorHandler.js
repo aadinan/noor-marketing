@@ -1,12 +1,20 @@
 // Centralized Error Handler Middleware
 // Catches validation errors, duplicates, and general exceptions
+const logger = require('../utils/logger');
 
-const errorHandler = (err, req, res, next) => {
+const errorHandler = (err, req, res, _next) => {
     let error = { ...err };
     error.message = err.message;
 
-    // Log to console for dev
-    console.error(err);
+    // Emit structured JSON error log outside unit tests unless explicitly enabled
+    if (process.env.LOG_HTTP === 'true' || (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT)) {
+        logger.error('request_error', {
+            requestId: req?.requestId || null,
+            method: req?.method,
+            path: req?.originalUrl || req?.path,
+            err,
+        });
+    }
 
     // Mongoose bad ObjectId
     if (err.name === 'CastError') {

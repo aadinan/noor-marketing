@@ -1,0 +1,42 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: noor-erp-mongo
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: >
+        mongosh --quiet --eval "
+          try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'mongo:27017'}]}).ok }
+        "
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  erp:
+    build: .
+    container_name: noor-erp-app
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      MONGO_URI: mongodb://mongo:27017/noor_marketing_erp?replicaSet=rs0
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in host environment}
+      CORS_ORIGIN: ${CORS_ORIGIN:?Set CORS_ORIGIN in host environment}
+      COMPANY_GSTIN: ${COMPANY_GSTIN:?Set COMPANY_GSTIN in host environment}
+      SETUP_SECRET_TOKEN: ${SETUP_SECRET_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+
+volumes:
+  mongo_data:

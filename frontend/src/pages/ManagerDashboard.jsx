@@ -17,33 +17,82 @@ const ManagerDashboard = () => {
   const [deliveries, setDeliveries] = useState({ pending: 0, outForDelivery: 0, delivered: 0 });
 
   useEffect(() => {
-    api.get('/dashboard/manager').then(res => {
-      setCreditRequests(Array.isArray(res.data?.pendingCreditRequests) ? res.data.pendingCreditRequests : []);
-      api.get('/products/reorder-report').then(res2 => setLowStock(Array.isArray(res2.data) ? res2.data : [])).catch(() => {});
-    }).catch(err => {
-      console.error('Manager dashboard error:', err);
-      setCreditRequests([]);
-    });
-    api.get('/orders?status=Pending').then(res => {
-      const orders = Array.isArray(res.data) ? res.data : [];
-      setRecentOrders(orders.slice(0,5));
-      setPendingCreditOrders(orders);
-    }).catch(() => {});
-    api.get('/collections/today').then(res => setTodaysCollections(res.data.data || [])).catch(() => {});
-    api.get('/retailers/dormant').then(res => setDormantShops(res.data.data || [])).catch(() => {});
+    let active = true;
+    const loadDashboard = async () => {
+      const results = await Promise.allSettled([
+        api.get('/dashboard/manager'),
+        api.get('/products/reorder-report'),
+        api.get('/orders?status=Pending'),
+        api.get('/collections/today'),
+        api.get('/retailers/dormant'),
+        api.get('/project-orders?quotationStatus=PENDING_REVIEW'),
+        api.get('/deliveries/all'),
+      ]);
+      if (!active) return;
 
-    api.get('/project-orders?quotationStatus=PENDING_REVIEW').then(res => {
-      setPendingProjectOrders(Array.isArray(res.data) ? res.data : []);
-    }).catch(() => {});
+      let failedCount = 0;
 
-    api.get('/deliveries/all').then(res => {
-      const data = Array.isArray(res.data) ? res.data : [];
-      setDeliveries({
-        pending: data.filter(d => d.status === 'Pending').length,
-        outForDelivery: data.filter(d => d.status === 'Out for Delivery').length,
-        delivered: data.filter(d => d.status === 'Delivered').length
-      });
-    }).catch(() => {});
+      if (results[0].status === 'fulfilled') {
+        const d = results[0].value.data;
+        setCreditRequests(Array.isArray(d?.pendingCreditRequests) ? d.pendingCreditRequests : []);
+      } else {
+        setCreditRequests([]);
+        failedCount += 1;
+      }
+
+      if (results[1].status === 'fulfilled') {
+        const d = results[1].value.data;
+        setLowStock(Array.isArray(d) ? d : (Array.isArray(d?.data) ? d.data : []));
+      } else {
+        failedCount += 1;
+      }
+
+      if (results[2].status === 'fulfilled') {
+        const orders = Array.isArray(results[2].value.data) ? results[2].value.data : [];
+        setRecentOrders(orders.slice(0, 5));
+        setPendingCreditOrders(orders);
+      } else {
+        failedCount += 1;
+      }
+
+      if (results[3].status === 'fulfilled') {
+        setTodaysCollections(results[3].value.data?.data || []);
+      } else {
+        failedCount += 1;
+      }
+
+      if (results[4].status === 'fulfilled') {
+        setDormantShops(results[4].value.data?.data || []);
+      } else {
+        failedCount += 1;
+      }
+
+      if (results[5].status === 'fulfilled') {
+        const raw = results[5].value.data?.data ?? results[5].value.data;
+        setPendingProjectOrders(Array.isArray(raw) ? raw : []);
+      } else {
+        failedCount += 1;
+      }
+
+      if (results[6].status === 'fulfilled') {
+        const raw = results[6].value.data?.data ?? results[6].value.data;
+        const data = Array.isArray(raw) ? raw : [];
+        setDeliveries({
+          pending: data.filter((d) => ['PENDING', 'Pending'].includes(d.status)).length,
+          outForDelivery: data.filter((d) => ['OUT_FOR_DELIVERY', 'Out for Delivery'].includes(d.status)).length,
+          delivered: data.filter((d) => ['DELIVERED', 'Delivered'].includes(d.status)).length,
+        });
+      } else {
+        failedCount += 1;
+      }
+
+      if (failedCount > 0) {
+        toast.warning(`Failed to load ${failedCount} manager dashboard panel(s). Refresh to retry.`);
+      }
+    };
+
+    loadDashboard();
+    return () => { active = false; };
   }, []);
 
   const handleApproveCreditReq = async (id) => {

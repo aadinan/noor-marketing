@@ -48,6 +48,10 @@ app.use((req, res, next) => {
   return cors()(req, res, next);
 });
 
+const { requestLogger, getMetricsSnapshot } = require('./middleware/requestLogger');
+const { protect, authorize } = require('./middleware/authMiddleware');
+
+app.use(requestLogger);
 app.use(express.json({
   verify: (req, _res, buf) => {
     req.rawBody = buf;
@@ -71,6 +75,17 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+// Operational Metrics Endpoint (Admin / Boss only)
+app.get('/api/metrics', protect, authorize('Admin', 'Boss'), (_req, res) => {
+  const readyState = mongoose.connection.readyState;
+  res.json({
+    success: true,
+    db: { connected: readyState === 1, readyState },
+    metrics: getMetricsSnapshot(),
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // Global API Rate Limiter (protects against abuse/DoS while allowing normal ERP traffic)
 const globalApiRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -84,7 +99,11 @@ app.use('/api', globalApiRateLimiter);
 
 // Graceful offline fallback for non-auth, non-integration API routes in non-production preview
 app.use('/api', (req, res, next) => {
-  const isExempt = req.path.startsWith('/auth') || req.path.startsWith('/integration') || req.path === '/health';
+  const isExempt =
+    req.path.startsWith('/auth') ||
+    req.path.startsWith('/integration') ||
+    req.path === '/health' ||
+    req.path === '/metrics';
   if (mongoose.connection.readyState !== 1 && !isExempt) {
     if (process.env.NODE_ENV === 'production') {
       return res.status(503).json({

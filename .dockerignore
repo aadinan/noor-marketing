@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.env
+backend/.env
+frontend/.env
+frontend/dist
+inventory_mobile
+docs/audit
+docs/playbook
+*.log
+*.msi

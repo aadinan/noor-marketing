@@ -1,74 +1,25 @@
-# Use Case Diagram
+# Use-Case Overview — Noor Marketing ERP
+
+Canonical Title Case Actors: `Salesman`, `Warehouse`, `Manager`, `Boss`, `Admin`.
 
 ```mermaid
-usecaseDiagram
-    ... (usecaseDiagram
-    actor "Administrator" as Admin
-    actor "Inventory Manager" as IM
-    actor "Warehouse Staff" as WS
-    actor "Sales Staff" as SS
+flowchart LR
+  Salesman["Salesman"] --> UC1["Create Order / Quotation / Estimate / Project Order"]
+  Salesman --> UC2["Offline Catalog & Order Sync (SQLite v3 / localStorage)"]
+  Salesman --> UC3["Daily Beat Planner & 200m GPS Check-In"]
+  Salesman --> UC4["Record Collections / Payments & Mark Deliveries"]
 
-    package "noor-marketing Management System" {
-        usecase "Login" as UC_Login
-        usecase "Manage Users" as UC_Users
-        usecase "Manage Products" as UC_Prod
-        usecase "Manage Suppliers" as UC_Supp
-        usecase "Create/Update PO" as UC_PO
-        usecase "Receive Stock" as UC_Rec
-        usecase "Create Sales Order" as UC_SO
-        usecase "Fulfill Order" as UC_Ful
-        usecase "Generate Reports" as UC_Rep
-        usecase "Collection Book (Money)" as UC_Fund
-        usecase "Sync Offline Data" as UC_Sync
-        usecase "Create Quotation" as UC_Quote
-        usecase "Convert Quote to Order" as UC_Conv
-        usecase "Audit Logs" as UC_Audit
-        usecase "Update Stock Count" as UC_Count
-        usecase "Sales Discount" as UC_Disc
-    }
+  Warehouse["Warehouse"] --> UC5["Pack & Dispatch Orders (Processing -> Packed -> Out for Delivery)"]
+  Warehouse --> UC6["Barcode / SKU Stock Lookup & Stock Adjustments"]
+  Warehouse --> UC7["Receive Purchase Orders & Report Stock Exceptions"]
 
-    %% Admin: Super User permissions
-    Admin --> UC_Users
-    Admin --> UC_Prod
-    Admin --> UC_Supp
-    Admin --> UC_PO
-    Admin --> UC_Rec
-    Admin --> UC_SO
-    Admin --> UC_Ful
-    Admin --> UC_Rep
-    Admin --> UC_Fund
-    Admin --> UC_Sync
-    Admin --> UC_Quote
-    Admin --> UC_Conv
-    Admin --> UC_Audit
-    Admin --> UC_Count
-    Admin --> UC_Disc
+  Manager["Manager"] --> UC8["Approve / Override Credit Orders, Spot Discounts & Quotes"]
+  Manager --> UC9["Full Order Pipeline Override & Reconcile Stock Exceptions"]
+  Manager --> UC10["Manage Credit Aging, Freeze Credit & Send WhatsApp Reminders"]
 
-    %% Inventory Manager
-    IM --> UC_Prod
-    IM --> UC_Supp
-    IM --> UC_PO
-    IM --> UC_Rep
-    IM --> UC_Count
-    IM --> UC_SO
-    IM --> UC_Quote
-    IM --> UC_Disc
+  Boss["Boss"] --> UC11["Executive KPI & Revenue / Collection / Aging Dashboards"]
+  Boss --> UC12["Approve Credit Limits, ABC Reorder Reports & Tally Sync"]
 
-    %% Warehouse Staff
-    WS --> UC_Rec
-    WS --> UC_Ful
-    WS --> UC_Count
-
-    %% Sales Staff: Field operations + Order Fulfillment
-    SS --> UC_SO
-    SS --> UC_Quote
-    SS --> UC_Conv
-    SS --> UC_Sync
-    SS --> UC_Fund
-    SS --> UC_Ful
-
-    %% Mandatory Login Authentication
-    UC_Users ..> UC_Login : <<include>>
-    UC_Prod ..> UC_Login : <<include>>
-    UC_SO ..> UC_Login : <<include>>
-    UC_Quote ..> UC_Login : <<include>>) ...
+  Admin["Admin"] --> UC13["Manage Staff Accounts, Soft-Delete & JWT Revocation"]
+  Admin --> UC14["Inspect Audit Logs (Field Diffs) & Operational Metrics"]
+```

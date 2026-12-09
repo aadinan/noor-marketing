@@ -1,44 +1,20 @@
-# ERP Backend Services
+# Noor Marketing ERP — Backend API
 
-The backend system is built with Node.js, Express 5, and MongoDB (Mongoose 9). It provides RESTful APIs for both the React web dashboard and Flutter mobile app.
+Node.js (`22.x`/`24.x`) + Express `5.x` + Mongoose `9.x` REST API powering the Web Portal and Flutter Mobile App.
 
-## Prerequisites
+## Key Characteristics
+- **Unified Port:** `process.env.PORT || 3000` (binds `0.0.0.0`, serves `/api/*` and `frontend/dist`).
+- **Models (`20`):** `AuditLog`, `BeatCheckIn`, `Collection`, `CreditRequest`, `Delivery`, `Estimate`, `Incentive`, `InventoryTransaction`, `Notification`, `Order`, `Payment`, `Product`, `ProjectOrder`, `PurchaseOrder`, `Quotation`, `Retailer`, `StockException`, `Supplier`, `SystemLease`, `User`.
+- **Route Modules (`22`):** `analytics`, `auth`, `beats`, `collections`, `credit`, `dashboard`, `deliveries`, `estimates`, `incentives`, `integration`, `inventory`, `manager`, `notifications`, `orders`, `payments`, `products`, `project-orders`, `purchase-orders`, `quotations`, `retailers`, `suppliers`, `users` — plus `GET /api/health` and `GET /api/metrics`.
+- **Domain Services (`2`):** `backend/services/orderService.js` (atomic order lifecycle, inventory deduction/restock, delivery completion) and `backend/services/ledgerService.js` (unified `Payment` + `Collection` inflows, cheque bounce FSM, retailer balance updates).
+- **Multi-Replica Readiness:** `SystemLease` MongoDB TTL collection coordinates webhook/Tally idempotency and weekly credit engine cron leases (`backend/utils/distributedStore.js`).
 
-- Node.js v18+
-- MongoDB (local instance or MongoDB Atlas cluster)
-- npm
-
-## Installation & Configuration
-
-1. Install dependencies:
-   ```powershell
-   cd backend
-   npm install
-   ```
-
-2. Create `backend/.env`:
-   ```env
-   PORT=5000
-   MONGO_URI=your_mongodb_connection_string
-   JWT_SECRET=your_jwt_secret_key
-   ```
-
-## Database Seeding & Running the Server
-
-Seed all 18 collections:
-```powershell
-node seed.js
+## Commands
+```bash
+# Run from repo root
+npm test --workspace=backend
+npm run benchmark
+node backend/server.js
 ```
 
-Start the server:
-```powershell
-node server.js
-# or with nodemon:
-npx nodemon server.js
-```
-
-By default, the server listens on `http://localhost:5000`.
-
-## API Documentation
-
-For full endpoint details across all 21 route modules, see [`docs/API_DOCUMENTATION.md`](../docs/API_DOCUMENTATION.md).
+See [`../.env.example`](../.env.example), [`../docs/API_DOCUMENTATION.md`](../docs/API_DOCUMENTATION.md), and [`../docs/OPERATIONS_RUNBOOK.md`](../docs/OPERATIONS_RUNBOOK.md).

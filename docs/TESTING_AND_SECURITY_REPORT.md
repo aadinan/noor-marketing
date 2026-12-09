@@ -1,89 +1,35 @@
-# Noor Marketing ERP — Testing & Security Report
+# Testing & Security Report — Noor Marketing ERP
 
-> **Last Audited:** December 2026 | **Scope:** Backend API + React Frontend + Flutter Mobile  
-> **Standard:** OWASP Top 10 (2021)
-
----
-
-## 1. Executive Summary
-
-| Component | Verification Status | Notes |
-|---|---|---|
-| **Backend API** | ✅ Verified (17/17 checks in test run) | Auth, RBAC, CRUD, Manager/Boss dashboards, Express 5 sanitizer |
-| **React Frontend** | ✅ Clean production build (`vite build`, 2426 modules) | All route guards & JSX syntax verified |
-| **Flutter Mobile** | ✅ `flutter analyze` — **0 issues** | Dart code clean; `flutter build apk --debug` previously blocked by Gradle network access to `dl.google.com` |
-| **Database Seed** | ✅ 18 Mongoose models seeded | `backend/seed.js` covers full relational dataset |
+*Updated after controlled remediation Milestones M0–M5.*
 
 ---
 
-## 2. Security Audit — OWASP Top 10 (Verified Against Codebase)
+## 1. Security Posture Summary (OWASP Top 10 / API Top 10)
 
-### A01: Broken Access Control — ✅ Mitigated
-- `backend/middleware/authMiddleware.js` validates JWT via `protect` and enforces role lists via `authorize(...roles)` (case-insensitive).
-- Missing or invalid tokens return `401`; unauthorized roles return `403`.
-- **Note:** `POST /api/auth/register-admin` is currently public for initial bootstrap; restrict or disable in production after initial admin creation.
-
-### A02: Cryptographic Failures — ⚠️ Mitigated with Mobile Caveat
-- **Backend:** Passwords hashed with `bcryptjs` (12 salt rounds). JWTs signed with `process.env.JWT_SECRET` (HS256).
-- **Mobile:** Due to `flutter_secure_storage` incompatibility with the local Flutter 3.8.1 SDK (`flutter_web_plugins` missing + AGP namespace error on v4.2.1), mobile JWTs are stored in `.noor_token` inside the app-private documents directory via `dart:io`. Restore `flutter_secure_storage: ^9.0.0` (Android Keystore / iOS Keychain) when building on a full Flutter SDK.
-
-### A03: Injection — ✅ Mitigated
-- `backend/middleware/sanitize.js` strips `$` and `.` keys recursively from `req.body`, `req.params`, and copies sanitized query parameters to `req.sanitizedQuery` (working around Express 5's read-only `req.query`).
-- Mongoose schemas enforce strict types and enums.
-
-### A04: Insecure Design — ✅ Mitigated
-- Credit limit enforcement holds over-limit orders in `Pending` status until manager approval.
-- Spot discounts > ₹50 require manager approval and write to `AuditLog`.
-
-### A05: Security Misconfiguration — ⚠️ Action Required for Production
-- `cors()` in `backend/server.js` is currently open (`app.use(cors())`). Restrict `origin` to the deployed frontend domain in production.
-- `helmet` and `express-rate-limit` are listed in `backend/package.json` dependencies, **but are not yet mounted in `backend/server.js`**. Mount `helmet()` and rate limiting on `/api/auth/login` before production deployment.
-- Secrets are loaded from `backend/.env` via `dotenv`.
-
-### A06: Vulnerable & Outdated Components — ✅ Checked
-- Replaced incompatible `express-mongo-sanitize` v2.2.0 usage with custom Express 5 sanitizer.
-- Removed incompatible Flutter packages (`mobile_scanner`, `url_launcher`, `flutter_secure_storage`).
-
-### A07: Identification & Authentication Failures — ✅ Mitigated
-- JWT verification rejects missing/malformed/expired tokens with early `return res.status(401)...`.
-- Fixed Flutter `auth_service.dart` flat JSON response parsing (`data['role']`, `data['token']`, `data['username']`).
-
-### A08: Software & Data Integrity Failures — ⚠️ Partial
-- Server-side validation via Mongoose schemas and centralized `errorHandler.js` (`404`, `409`, `422`, `500`).
-- **Frontend note:** `frontend/src/store/authStore.js` imports `zustand` which is not in `frontend/package.json` (unused legacy file; safe to remove).
-
-### A09: Security Logging & Monitoring — ✅ Mitigated
-- `AuditLog` persists sensitive administrative actions (`CREDIT_LIMIT_OVERRIDE`, `APPROVED_SPOT_DISCOUNT_COLLECTION`, etc.).
-
-### A10: Server-Side Request Forgery (SSRF) — ✅ Mitigated
-- Backend makes no outbound HTTP requests to user-supplied URLs.
+| Control Area | Status | Implementation Evidence |
+| :--- | :--- | :--- |
+| **RBAC & Object Ownership (API1/A01)** | Hardened | Every `/api/*` route (except `/api/health`, `/api/auth/login`, HMAC `/api/integration/whatsapp-webhook`) applies `protect` + Title Case `authorize(...)`. `Salesman` ownership scoping enforced on orders, invoices, WhatsApp sends, quotes, estimates, project orders, deliveries, retailers, and notifications. |
+| **Mass Assignment & Schema Bounds (API3)** | Hardened | Per-role field whitelists in `productController` and `retailerController`; `User.password` uses `select: false` and is omitted on `POST /api/users`; `min: 0` schema constraints on prices, stock, and payment totals. |
+| **Auth, Session Revocation & Bootstrap (A07)** | Hardened | `User.isActive` and `User.tokenVersion` validated on every `protect` call; `DELETE /api/users/:id` soft-deletes and bumps `tokenVersion`; `/api/auth/register-admin` locked by timing-safe `SETUP_SECRET_TOKEN` + zero existing Admin/Boss accounts; global `401` interceptors on web and mobile. |
+| **Network, Headers & Webhooks (A05/A08)** | Hardened | `app.set('trust proxy', 1)`, strict production `helmet` CSP/frameguard, mandatory `CORS_ORIGIN` in production, global + auth rate limiters, HMAC-SHA256 `timingSafeEqual` WhatsApp verification, and MongoDB TTL `SystemLease` replay deduplication. |
+| **Production Outage Safety (A09)** | Hardened | `errorHandler.js` and `server.js` return HTTP `503` (never demo `200 []`) when MongoDB is offline in production; fail-fast startup validation for `MONGO_URI`, `JWT_SECRET`, `CORS_ORIGIN`, `COMPANY_GSTIN`; structured JSON logs with secret redaction and `X-Request-Id`. |
+| **Dependency Vulnerabilities (A06)** | Verified Clean | `npm audit --omit=dev --audit-level=high` integrated into CI (0 high/critical production advisories). |
 
 ---
 
-## 3. Resolved Bug Register
+## 2. Automated Verification Suites
 
-| Layer | File | Issue | Resolution |
-|---|---|---|---|
-| Backend | `middleware/authMiddleware.js` | Missing `return` before `401` caused double-response crash in Express 5 | Added `return` on error responses |
-| Backend | `middleware/sanitize.js` | `express-mongo-sanitize` mutated read-only `req.query` in Express 5 (`500` on every request) | Implemented custom recursive sanitizer + `req.sanitizedQuery` |
-| Backend | `controllers/dashboardController.js` | 3-arg `.populate('retailer', 'shopName requestedBy', 'username')` caused Mongoose schema crash | Fixed `.populate()` field selection |
-| Backend | `models/Product.js` | `pre('save', function(next))` failed in Mongoose 9 (`next is not a function`) | Converted hooks to `async function()` |
-| Backend | `controllers/collectionController.js` | Manager role excluded from viewing collections | Updated role filter |
-| Backend | `controllers/orderController.js` | Used `mrp` instead of `basePrice` for `wholesalePriceAtTime` | Switched to `basePrice` |
-| Backend | `seed.js` | Missing 12 of 18 models and required Retailer fields | Rewrote to seed all 18 models |
-| Frontend | `pages/AdminDashboard.jsx` | Incomplete JSX ternary broke Vite build | Completed ternary with `: null` |
-| Mobile | `services/auth_service.dart` | Parsed `data['user']['role']` instead of flat `data['role']` | Updated to flat JSON keys |
-| Mobile | `services/db_helper.dart` | Read non-existent `p['pricing']['wholesalePrice']` | Updated to `basePrice` |
-| Mobile | `pubspec.yaml` + screens | `mobile_scanner`, `url_launcher`, `flutter_secure_storage` failed SDK/AGP checks | Replaced with manual SKU lookup, `Clipboard`, and `dart:io` token file |
-| Mobile | Multiple `.dart` files | 7 analyzer info/warning lints | Fixed all; `flutter analyze` now reports 0 issues |
+| Workspace | Command | Scope |
+| :--- | :--- | :--- |
+| **Backend** | `npm test --workspace=backend` | Auth & bootstrap locks, M0 RBAC/IDOR/mass-assignment, M1 Order/Payment/PO FSM & financial ledgers, M2 barcode & offline sync contracts, M3 pagination/N+1/soft-deletes/leases, M4 errorHandler & controller coverage, M5 observability & metrics, Phase 2 & Phase 4 engines. |
+| **Frontend** | `npm test --workspace=frontend` | Offline queue UUID/dedup/4xx-quarantine/5xx-retry tests, Axios timeout/401 invariants, ProtectedRoute & ProductFinder contract guards. |
+| **Frontend Lint & Build** | `npm run lint` & `npm run build` | ESLint 9 (`0` errors) and Vite 7 production bundle verification. |
+| **Mobile (Flutter)** | `flutter analyze` & `flutter test` | Static analysis (`0` issues), `MockClient` multi-page offline sync & cache-preservation tests, `Retailer.creditFrozen` serialization tests, real `InventoryApp` & `CartScreen` widget tests. |
+| **Performance Baseline** | `npm run benchmark` | Loopback concurrency harness (`backend/scripts/load-baseline.js`): `200` reqs @ `20` concurrency → ~`610 req/s`, `p95 < 90ms`, `0` network errors. |
 
 ---
 
-## 4. Production Hardening Checklist
-
-- [ ] Mount `helmet()` and `express-rate-limit` in `backend/server.js`
-- [ ] Restrict `cors({ origin: process.env.CORS_ORIGIN })` in `backend/server.js`
-- [ ] Disable or protect `POST /api/auth/register-admin` after initial setup
-- [ ] Add `"start": "node server.js"` and `"dev": "nodemon server.js"` to `backend/package.json`
-- [ ] Remove unused `frontend/src/store/authStore.js`
-- [ ] Build Android APK on a stable network (`flutter build apk --release`) and restore `flutter_secure_storage` on a full Flutter SDK
+## 3. Remaining External / Staging Verification Items
+- Live Meta WhatsApp Cloud API delivery & template approval (`docs/OPERATIONS_RUNBOOK.md §6`).
+- Signed Android release AAB/APK build with production keystore (`--dart-define=API_URL=https://...`).
+- Staging MongoDB Replica Set load test and monthly backup/restore drill (`backup-mongo.sh` / `restore-mongo.sh`).

@@ -56,9 +56,21 @@ const AdminDashboard = () => {
     }
   };
 
-  const refreshAuditAndExceptions = () => {
-    api.get('/users/audit-logs').then(res => setAuditLogs(Array.isArray(res.data) ? res.data : [])).catch(() => {});
-    api.get('/inventory/exceptions').then(res => setExceptions(Array.isArray(res.data?.data) ? res.data.data : [])).catch(() => {});
+  const refreshAuditAndExceptions = async () => {
+    const results = await Promise.allSettled([
+      api.get('/users/audit-logs'),
+      api.get('/inventory/exceptions'),
+    ]);
+    if (results[0].status === 'fulfilled') {
+      setAuditLogs(Array.isArray(results[0].value.data) ? results[0].value.data : []);
+    } else {
+      toast.error('Failed to refresh audit logs');
+    }
+    if (results[1].status === 'fulfilled') {
+      setExceptions(Array.isArray(results[1].value.data?.data) ? results[1].value.data.data : []);
+    } else {
+      toast.error('Failed to refresh stock exceptions');
+    }
   };
 
   useEffect(() => {
@@ -72,9 +84,33 @@ const AdminDashboard = () => {
       } finally {
         if (active) setLoading(false);
       }
-      api.get('/dashboard/admin').then(res => { if (active) setKpis(res.data.today); }).catch(() => {});
-      api.get('/users/audit-logs').then(res => { if (active) setAuditLogs(Array.isArray(res.data) ? res.data : []); }).catch(() => {});
-      api.get('/inventory/exceptions').then(res => { if (active) setExceptions(Array.isArray(res.data?.data) ? res.data.data : []); }).catch(() => {});
+
+      const secondary = await Promise.allSettled([
+        api.get('/dashboard/admin'),
+        api.get('/users/audit-logs'),
+        api.get('/inventory/exceptions'),
+      ]);
+      if (!active) return;
+
+      let failedCount = 0;
+      if (secondary[0].status === 'fulfilled' && secondary[0].value.data?.today) {
+        setKpis(secondary[0].value.data.today);
+      } else {
+        failedCount += 1;
+      }
+      if (secondary[1].status === 'fulfilled') {
+        setAuditLogs(Array.isArray(secondary[1].value.data) ? secondary[1].value.data : []);
+      } else {
+        failedCount += 1;
+      }
+      if (secondary[2].status === 'fulfilled') {
+        setExceptions(Array.isArray(secondary[2].value.data?.data) ? secondary[2].value.data.data : []);
+      } else {
+        failedCount += 1;
+      }
+      if (failedCount > 0) {
+        toast.warning(`Some admin widgets failed to load (${failedCount}). Refresh to retry.`);
+      }
     };
     loadInitial();
     return () => { active = false; };
