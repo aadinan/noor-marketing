@@ -27,6 +27,11 @@ import {
   getTransferStatusBadge,
   getReturnStatusBadge,
 } from '../src/utils/wmsHelper.js';
+import {
+  EWAY_BILL_THRESHOLD,
+  estimatePosTotals,
+  isEwayBillEligible,
+} from '../src/utils/gstPosHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -174,5 +179,47 @@ describe('Frontend Core: API Client & Route Guard Invariants', () => {
       assert.doesNotMatch(src, /window\.(alert|confirm|prompt)\(/);
       assert.match(src, /ConfirmDialog/);
     }
+  });
+
+  it('D3 gstPosHelper computes CGST+SGST vs IGST and E-Way Bill threshold accurately', () => {
+    assert.equal(EWAY_BILL_THRESHOLD, 50000);
+    const intra = estimatePosTotals({
+      items: [{ quantity: 2, unitPrice: 590 }],
+      companyStateCode: '27',
+      invoiceType: 'B2C',
+    });
+    assert.equal(intra.taxType, 'INTRA_STATE');
+    assert.equal(intra.taxableValue, 1000);
+    assert.equal(intra.cgst, 90);
+    assert.equal(intra.sgst, 90);
+    assert.equal(intra.igst, 0);
+
+    const inter = estimatePosTotals({
+      items: [{ quantity: 100, unitPrice: 590 }],
+      companyStateCode: '27',
+      invoiceType: 'B2B',
+      buyerGstin: '24AAAAA0000A1Z5',
+    });
+    assert.equal(inter.taxType, 'INTER_STATE');
+    assert.equal(inter.igst, 9000);
+    assert.equal(inter.cgst, 0);
+    assert.equal(isEwayBillEligible(inter.grossTotal), true);
+    assert.equal(isEwayBillEligible(49999), false);
+  });
+
+  it('D3 QuickPosInvoice, GstFilingConsole, and InvoiceModal satisfy RBAC, UPI QR, and zero browser dialog invariants', () => {
+    const appSrc = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+    assert.match(appSrc, /path="\/pos"/);
+    assert.match(appSrc, /path="\/gst-reports"/);
+
+    for (const page of ['QuickPosInvoice.jsx', 'GstFilingConsole.jsx']) {
+      const src = fs.readFileSync(path.join(__dirname, `../src/pages/${page}`), 'utf8');
+      assert.doesNotMatch(src, /window\.(alert|confirm|prompt)\(/);
+    }
+
+    const invoiceModalSrc = fs.readFileSync(path.join(__dirname, '../src/components/InvoiceModal.jsx'), 'utf8');
+    assert.match(invoiceModalSrc, /UpiQrCard/);
+    assert.match(invoiceModalSrc, /INTER_STATE/);
+    assert.doesNotMatch(invoiceModalSrc, /dangerouslySetInnerHTML/);
   });
 });

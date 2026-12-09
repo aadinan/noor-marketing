@@ -4,12 +4,13 @@ import {
   LayoutDashboard, ShoppingCart, FileText, Users, Package,
   BarChart2, Settings, ChevronLeft, ChevronRight, Bell,
   Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck, RefreshCw, Gift, Tags,
-  Boxes, ArrowLeftRight, RotateCcw
+  Boxes, ArrowLeftRight, RotateCcw, Zap, FileSpreadsheet
 } from 'lucide-react';
 import api from '../../api/axios';
 
 const NAV_ITEMS = [
   { label: 'Dashboard', icon: LayoutDashboard, roles: ['Boss', 'Admin', 'Manager', 'Salesman', 'Warehouse'], href: null },
+  { label: 'Quick POS', icon: Zap, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/pos' },
   { label: 'Orders', icon: ShoppingCart, roles: ['Boss', 'Admin', 'Manager', 'Salesman', 'Warehouse'], href: '/orders' },
   { label: 'Estimates & Quotes', icon: FileText, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/estimates' },
   { label: 'Retailers', icon: Users, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/retailers' },
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
   { label: 'RMA Returns', icon: RotateCcw, roles: ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman'], href: '/returns' },
   { label: 'Deliveries', icon: Truck, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/delivery' },
   { label: 'Analytics', icon: BarChart2, roles: ['Boss', 'Admin', 'Manager'], href: '/eod-report' },
+  { label: 'GST & E-Way Bill', icon: FileSpreadsheet, roles: ['Boss', 'Admin', 'Manager'], href: '/gst-reports' },
   { label: 'Vyapar Sync', icon: RefreshCw, roles: ['Boss', 'Admin', 'Manager'], href: '/vyapar-sync' },
   { label: 'Rate Sheets', icon: Tags, roles: ['Boss', 'Admin', 'Manager'], href: '/rate-sheets' },
   { label: 'Trade Schemes', icon: Gift, roles: ['Boss', 'Admin', 'Manager'], href: '/schemes' },

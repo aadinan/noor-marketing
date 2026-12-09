@@ -10,7 +10,7 @@ const CollectionSchema = new mongoose.Schema({
 
   // PAYMENT DETAILS
   amountCollected: { type: Number, required: true },
-  paymentMode: { type: String, enum: ['Cash', 'UPI', 'Cheque', 'Bank Transfer', 'NEFT'], required: true },
+  paymentMode: { type: String, enum: ['Cash', 'UPI', 'Card', 'Cheque', 'Bank Transfer', 'NEFT'], required: true },
   referenceNumber: { type: String, default: '' }, // Cheque No / UPI ID
   note: { type: String },
 

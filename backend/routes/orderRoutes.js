@@ -13,6 +13,7 @@ const whatsappRateLimiter = rateLimit({
 
 const { 
   createOrder, 
+  createQuickPosOrder,
   approveCreditOrder,
   getOrders, 
   updateOrderStatus, 
@@ -24,6 +25,7 @@ const {
 
 router.use(protect); // All routes require login
 
+router.post('/quick-pos', authorize('Salesman', 'Manager', 'Boss', 'Admin'), createQuickPosOrder);
 router.post('/', authorize('Salesman', 'Manager', 'Boss', 'Admin'), createOrder);
 router.put('/:id/approve-credit', authorize('Manager', 'Boss', 'Admin'), approveCreditOrder);
 router.get('/', authorize('Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin'), getOrders);

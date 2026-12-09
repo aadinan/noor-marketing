@@ -102,11 +102,31 @@ const OrderSchema = new mongoose.Schema({
   source: { type: String, enum: ['ERP', 'VYAPAR'], default: 'ERP', index: true },
   externalVoucherRef: { type: String, trim: true },
 
+  // --- POS, B2C WALK-IN & GST / E-WAY BILL METADATA ---
+  invoiceType: { type: String, enum: ['B2B', 'B2C'], default: 'B2B', index: true },
+  walkInCustomer: {
+    name: { type: String, trim: true, default: '' },
+    phone: { type: String, trim: true, default: '' },
+  },
+  placeOfSupplyStateCode: { type: String, trim: true, default: '' },
+  posPaymentMode: {
+    type: String,
+    enum: ['Cash', 'UPI', 'Card', 'Credit'],
+    default: 'Credit',
+  },
+  ewayBillMeta: {
+    transporterName: { type: String, trim: true, default: '' },
+    transporterId: { type: String, trim: true, uppercase: true, default: '' },
+    vehicleNumber: { type: String, trim: true, uppercase: true, default: '' },
+    distanceKm: { type: Number, default: 0, min: 0 },
+  },
+
 }, { timestamps: true });
 
 OrderSchema.index({ clientSyncId: 1 }, { unique: true, sparse: true });
 OrderSchema.index({ retailer: 1, status: 1, createdAt: -1 });
 OrderSchema.index({ salesman: 1, createdAt: -1 });
 OrderSchema.index({ status: 1, createdAt: -1 });
+OrderSchema.index({ invoiceType: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Order', OrderSchema);

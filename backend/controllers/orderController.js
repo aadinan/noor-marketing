@@ -4,6 +4,7 @@ const { getSafeStringParam, getPaginationParams } = require('../utils/sanitizeQu
 const {
   aggregateOrderItems,
   createOrderAtomic,
+  createQuickPosOrderAtomic,
   approveCreditOrderAtomic,
   updateOrderStatusAtomic,
   cancelOrderAtomic,
@@ -109,6 +110,101 @@ exports.createOrder = async (req, res) => {
           requiresCreditApproval: existingOrder.status === 'Pending',
           message: 'Order already synced (idempotent replay).',
           order: existingOrder,
+        });
+      }
+    }
+    res.status(error.statusCode || 400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * @desc    Quick Counter POS Invoice (B2C Walk-In or B2B Counter, instant Delivered + UPI QR invoice)
+ * @route   POST /api/orders/quick-pos
+ */
+exports.createQuickPosOrder = async (req, res) => {
+  const clientSyncId = extractClientSyncId(req);
+
+  try {
+    const {
+      retailerId,
+      invoiceType,
+      walkInCustomer,
+      placeOfSupplyStateCode,
+      paymentMode,
+      referenceNumber,
+      items,
+      promoCode,
+      ewayBillMeta,
+    } = req.body || {};
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'At least one POS item is required.' });
+    }
+
+    if (clientSyncId) {
+      const existingOrder = await Order.findOne({ clientSyncId })
+        .populate('retailer', 'shopName ownerName phoneNumber gstNumber address tagName')
+        .populate('salesman', 'username')
+        .populate('items.product', 'name sku brand hsnCode')
+        .lean();
+      if (existingOrder) {
+        const invoice = buildInvoiceData(existingOrder);
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Quick POS invoice already synced (idempotent replay).',
+          order: existingOrder,
+          invoice,
+          thermalReceipt: formatThermalReceipt(invoice),
+          whatsappMessage: formatWhatsAppInvoiceText(invoice),
+        });
+      }
+    }
+
+    const result = await createQuickPosOrderAtomic({
+      retailerId: retailerId || null,
+      invoiceType: invoiceType || (retailerId ? 'B2B' : 'B2C'),
+      walkInCustomer: walkInCustomer && typeof walkInCustomer === 'object' ? walkInCustomer : {},
+      placeOfSupplyStateCode: placeOfSupplyStateCode || '',
+      paymentMode: paymentMode || 'Cash',
+      referenceNumber: referenceNumber || '',
+      items,
+      promoCode: promoCode || '',
+      ewayBillMeta: ewayBillMeta && typeof ewayBillMeta === 'object' ? ewayBillMeta : {},
+      actorId: req.user._id || req.user.id,
+      actorRole: req.user?.role,
+      clientSyncId,
+      ipAddress: req.ip,
+    });
+
+    res.status(201).json({
+      success: true,
+      duplicate: false,
+      message: 'Quick POS invoice generated and settled.',
+      order: result.order,
+      collection: result.collection,
+      invoice: result.invoice,
+      thermalReceipt: result.thermalReceipt,
+      whatsappMessage: result.whatsappMessage,
+      warnings: result.warnings,
+    });
+  } catch (error) {
+    if (error && error.code === 11000 && clientSyncId) {
+      const existingOrder = await Order.findOne({ clientSyncId })
+        .populate('retailer', 'shopName ownerName phoneNumber gstNumber address tagName')
+        .populate('salesman', 'username')
+        .populate('items.product', 'name sku brand hsnCode')
+        .lean();
+      if (existingOrder) {
+        const invoice = buildInvoiceData(existingOrder);
+        return res.status(200).json({
+          success: true,
+          duplicate: true,
+          message: 'Quick POS invoice already synced (idempotent replay).',
+          order: existingOrder,
+          invoice,
+          thermalReceipt: formatThermalReceipt(invoice),
+          whatsappMessage: formatWhatsAppInvoiceText(invoice),
         });
       }
     }
@@ -222,7 +318,7 @@ exports.cancelOrder = async (req, res) => {
 exports.getOrderInvoice = async (req, res) => {
   try {
     const order = await Order.findById(req.params.id)
-      .populate('retailer', 'shopName ownerName phoneNumber gstNumber address')
+      .populate('retailer', 'shopName ownerName phoneNumber gstNumber address tagName')
       .populate('salesman', 'username role')
       .populate('items.product', 'name sku brand hsnCode')
       .lean();
@@ -259,7 +355,7 @@ exports.getOrderInvoice = async (req, res) => {
 exports.sendOrderInvoiceWhatsApp = async (req, res) => {
   try {
     const order = await Order.findById(req.params.id)
-      .populate('retailer', 'shopName ownerName phoneNumber gstNumber address')
+      .populate('retailer', 'shopName ownerName phoneNumber gstNumber address tagName')
       .populate('salesman', 'username role')
       .populate('items.product', 'name sku brand hsnCode');
 

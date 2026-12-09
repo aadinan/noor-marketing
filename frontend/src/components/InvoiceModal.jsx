@@ -1,16 +1,51 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
 import { toast } from 'react-toastify';
-import { X, Printer, Copy, Send, FileText, Receipt, CheckCircle2, ExternalLink, Loader2 } from 'lucide-react';
+import { X, Printer, Copy, Send, FileText, Receipt, CheckCircle2, ExternalLink, Loader2, QrCode } from 'lucide-react';
 
-const InvoiceModalBody = ({ orderId, onClose }) => {
-  const [loading, setLoading] = useState(true);
-  const [payload, setPayload] = useState(null);
+const UpiQrCard = ({ upiQr, compact = false }) => {
+  if (!upiQr?.svg) return null;
+  const dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(upiQr.svg)}`;
+
+  return (
+    <div
+      className={`flex flex-col items-center justify-center bg-white border border-slate-200 rounded-xl ${
+        compact ? 'p-3 mt-3 max-w-[240px] mx-auto' : 'p-3.5'
+      }`}
+    >
+      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+        <QrCode size={13} className="text-blue-600" /> Scan &amp; Pay via UPI
+      </div>
+      <img
+        src={dataUri}
+        alt={`UPI QR for ${upiQr.upiId}`}
+        className={compact ? 'w-32 h-32' : 'w-36 h-36'}
+      />
+      <p className="font-mono text-[11px] font-semibold text-slate-800 mt-1.5 break-all text-center">
+        {upiQr.upiId}
+      </p>
+      <p className="text-[11px] font-bold text-emerald-700 mt-0.5">
+        ₹{Number(upiQr.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+      </p>
+    </div>
+  );
+};
+
+const InvoiceModalBody = ({ orderId, initialPayload = null, onClose }) => {
+  const [loading, setLoading] = useState(!initialPayload);
+  const [payload, setPayload] = useState(initialPayload);
   const [viewMode, setViewMode] = useState('invoice'); // 'invoice' | 'thermal'
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
+    if (initialPayload) {
+      setPayload(initialPayload);
+      setLoading(false);
+      return undefined;
+    }
+    if (!orderId) return undefined;
     let active = true;
+    setLoading(true);
     api.get(`/orders/${orderId}/invoice`)
       .then((res) => {
         if (!active) return;
@@ -24,7 +59,7 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [orderId]);
+  }, [orderId, initialPayload]);
 
   const handleCopyThermal = async () => {
     if (!payload?.thermalReceipt) return;
@@ -37,9 +72,11 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
   };
 
   const handleSendWhatsApp = async () => {
+    const targetOrderId = orderId || payload?.invoice?.orderId;
+    if (!targetOrderId) return;
     setSending(true);
     try {
-      const res = await api.post(`/orders/${orderId}/send-whatsapp`, {});
+      const res = await api.post(`/orders/${targetOrderId}/send-whatsapp`, {});
       const delivery = res.data?.delivery;
       if (delivery?.sent) {
         toast.success(`Invoice sent via WhatsApp Cloud API (${res.data.invoiceNumber})`);
@@ -55,6 +92,13 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
   };
 
   const invoice = payload?.invoice;
+  const isInterState = invoice?.totals?.taxType === 'INTER_STATE';
+  const isB2c = invoice?.invoiceType === 'B2C';
+  const whatsappLink =
+    payload?.whatsappUrl ||
+    (payload?.whatsappMessage
+      ? `https://wa.me/${String(invoice?.customer?.phoneNumber || '').replace(/\D/g, '')}?text=${encodeURIComponent(payload.whatsappMessage)}`
+      : null);
 
   return (
     <div
@@ -70,6 +114,17 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
             <h2 id="invoice-modal-title" className="font-bold text-slate-900 text-lg">
               {invoice ? `Invoice ${invoice.invoiceNumber}` : 'Order Invoice & Receipt'}
             </h2>
+            {invoice && (
+              <span
+                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                  isB2c
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}
+              >
+                {isB2c ? 'B2C Retail' : 'B2B Tax'}
+              </span>
+            )}
             {payload?.whatsappSent && (
               <span className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200">
                 <CheckCircle2 size={12} /> Sent on WhatsApp
@@ -141,10 +196,11 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
               Unable to load invoice for this order.
             </div>
           ) : viewMode === 'thermal' ? (
-            <div className="flex justify-center">
+            <div className="flex flex-col items-center">
               <pre className="bg-slate-950 text-emerald-300 p-5 rounded-xl font-mono text-xs leading-relaxed overflow-x-auto shadow-inner border border-slate-800 print:bg-white print:text-black print:border-none">
                 {payload.thermalReceipt}
               </pre>
+              <UpiQrCard upiQr={invoice.upiQr} compact />
             </div>
           ) : (
             <div className="space-y-5 text-slate-800">
@@ -156,8 +212,14 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
                   <p className="text-xs font-mono text-slate-600 mt-0.5">GSTIN: {invoice.company.gstin}</p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 px-2.5 py-1 rounded-md border border-blue-200">
-                    TAX INVOICE
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md border ${
+                      isB2c
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : 'bg-blue-50 text-blue-700 border-blue-200'
+                    }`}
+                  >
+                    {invoice.invoiceTitle || 'TAX INVOICE'}
                   </span>
                   <p className="font-mono font-bold text-sm mt-2">{invoice.invoiceNumber}</p>
                   <p className="text-xs text-slate-500">
@@ -175,11 +237,22 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
                   {invoice.customer.gstNumber && (
                     <p className="font-mono text-slate-600 mt-1">GSTIN: {invoice.customer.gstNumber}</p>
                   )}
+                  {invoice.customer.stateCode && (
+                    <p className="text-slate-500 mt-0.5">
+                      Place of Supply: <span className="font-semibold text-slate-700">{invoice.customer.stateCode} — {invoice.customer.placeOfSupply}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="text-right">
                   <p className="font-bold uppercase text-slate-400 mb-1">Order Details</p>
                   <p className="text-slate-700">Rep: <span className="font-bold">{invoice.salesman}</span></p>
                   <p className="text-slate-700">Status: <span className="font-bold">{invoice.status}</span></p>
+                  {invoice.paymentMode && (
+                    <p className="text-slate-700">Payment: <span className="font-bold">{invoice.paymentMode}</span></p>
+                  )}
+                  <p className="text-slate-600">
+                    Supply: <span className="font-semibold">{isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST+SGST)'}</span>
+                  </p>
                   {invoice.customer.phoneNumber && (
                     <p className="text-slate-600 mt-1">Ph: {invoice.customer.phoneNumber}</p>
                   )}
@@ -192,6 +265,7 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
                     <tr>
                       <th className="px-3 py-2.5">#</th>
                       <th className="px-3 py-2.5">Item</th>
+                      <th className="px-3 py-2.5">HSN</th>
                       <th className="px-3 py-2.5 text-right">Qty</th>
                       <th className="px-3 py-2.5 text-right">Rate</th>
                       <th className="px-3 py-2.5 text-right">Total</th>
@@ -204,7 +278,13 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
                         <td className="px-3 py-2.5 font-medium text-slate-800">
                           {item.name}
                           {item.sku && <span className="text-[10px] text-slate-400 ml-1">({item.sku})</span>}
+                          {item.isFreeItem && (
+                            <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              FREE
+                            </span>
+                          )}
                         </td>
+                        <td className="px-3 py-2.5 font-mono text-slate-500">{item.hsn || '8544'}</td>
                         <td className="px-3 py-2.5 text-right font-mono">{item.quantity}</td>
                         <td className="px-3 py-2.5 text-right font-mono">₹{item.unitPrice.toFixed(2)}</td>
                         <td className="px-3 py-2.5 text-right font-mono font-bold">₹{item.lineTotal.toFixed(2)}</td>
@@ -214,8 +294,10 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
                 </table>
               </div>
 
-              <div className="flex justify-end">
-                <div className="w-full max-w-xs space-y-1.5 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
+              <div className={`flex flex-wrap gap-4 items-start ${invoice.upiQr ? 'justify-between' : 'justify-end'}`}>
+                {invoice.upiQr && <UpiQrCard upiQr={invoice.upiQr} />}
+
+                <div className="w-full max-w-xs space-y-1.5 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200 ml-auto">
                   <div className="flex justify-between text-slate-600">
                     <span>Gross Subtotal</span>
                     <span className="font-mono">₹{invoice.totals.grossTotal.toFixed(2)}</span>
@@ -230,14 +312,23 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
                     <span>Taxable Value</span>
                     <span className="font-mono">₹{invoice.totals.taxableValue.toFixed(2)}</span>
                   </div>
-                  <div className="flex justify-between text-slate-500">
-                    <span>CGST ({invoice.totals.gstRate / 2}%)</span>
-                    <span className="font-mono">₹{invoice.totals.cgst.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-500">
-                    <span>SGST ({invoice.totals.gstRate / 2}%)</span>
-                    <span className="font-mono">₹{invoice.totals.sgst.toFixed(2)}</span>
-                  </div>
+                  {isInterState ? (
+                    <div className="flex justify-between text-slate-500">
+                      <span>IGST ({invoice.totals.gstRate}%)</span>
+                      <span className="font-mono">₹{(invoice.totals.igst || 0).toFixed(2)}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex justify-between text-slate-500">
+                        <span>CGST ({invoice.totals.gstRate / 2}%)</span>
+                        <span className="font-mono">₹{(invoice.totals.cgst || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between text-slate-500">
+                        <span>SGST ({invoice.totals.gstRate / 2}%)</span>
+                        <span className="font-mono">₹{(invoice.totals.sgst || 0).toFixed(2)}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-300">
                     <span>Net Payable</span>
                     <span className="font-mono">₹{invoice.totals.grandTotal.toLocaleString('en-IN')}</span>
@@ -251,14 +342,16 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
         {/* Footer Actions */}
         {invoice && (
           <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 print:hidden">
-            <a
-              href={payload.whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-white border border-green-300 text-green-700 hover:bg-green-50 flex items-center gap-1.5 transition"
-            >
-              <ExternalLink size={14} /> Open in WhatsApp
-            </a>
+            {whatsappLink ? (
+              <a
+                href={whatsappLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-white border border-green-300 text-green-700 hover:bg-green-50 flex items-center gap-1.5 transition"
+              >
+                <ExternalLink size={14} /> Open in WhatsApp
+              </a>
+            ) : <span />}
             <button
               type="button"
               onClick={handleSendWhatsApp}
@@ -275,9 +368,9 @@ const InvoiceModalBody = ({ orderId, onClose }) => {
   );
 };
 
-const InvoiceModal = ({ orderId, onClose }) => {
-  if (!orderId) return null;
-  return <InvoiceModalBody orderId={orderId} onClose={onClose} />;
+const InvoiceModal = ({ orderId, initialPayload = null, onClose }) => {
+  if (!orderId && !initialPayload) return null;
+  return <InvoiceModalBody orderId={orderId} initialPayload={initialPayload} onClose={onClose} />;
 };
 
 export default InvoiceModal;
