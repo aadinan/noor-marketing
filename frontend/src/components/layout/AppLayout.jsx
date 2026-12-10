@@ -3,24 +3,36 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   LayoutDashboard, ShoppingCart, FileText, Users, Package,
   BarChart2, Settings, ChevronLeft, ChevronRight, Bell,
-  Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck
+  Search, Plus, LogOut, ChevronDown, User, Menu, X, Truck, RefreshCw, Gift, Tags,
+  Boxes, ArrowLeftRight, RotateCcw, Zap, FileSpreadsheet, Store, Award, FileCheck2
 } from 'lucide-react';
 import api from '../../api/axios';
 
 const NAV_ITEMS = [
+  { label: 'B2B Portal', icon: Store, roles: ['Retailer'], href: '/portal' },
   { label: 'Dashboard', icon: LayoutDashboard, roles: ['Boss', 'Admin', 'Manager', 'Salesman', 'Warehouse'], href: null },
+  { label: 'Quick POS', icon: Zap, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/pos' },
   { label: 'Orders', icon: ShoppingCart, roles: ['Boss', 'Admin', 'Manager', 'Salesman', 'Warehouse'], href: '/orders' },
   { label: 'Estimates & Quotes', icon: FileText, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/estimates' },
   { label: 'Retailers', icon: Users, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/retailers' },
   { label: 'Inventory', icon: Package, roles: ['Boss', 'Admin', 'Manager', 'Warehouse'], href: '/inventory' },
+  { label: 'WMS Batches', icon: Boxes, roles: ['Boss', 'Admin', 'Manager', 'Warehouse'], href: '/wms/batches' },
+  { label: 'Stock Transfers', icon: ArrowLeftRight, roles: ['Boss', 'Admin', 'Manager', 'Warehouse'], href: '/wms/transfers' },
+  { label: 'RMA Returns', icon: RotateCcw, roles: ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman'], href: '/returns' },
   { label: 'Deliveries', icon: Truck, roles: ['Boss', 'Admin', 'Manager', 'Salesman'], href: '/delivery' },
   { label: 'Analytics', icon: BarChart2, roles: ['Boss', 'Admin', 'Manager'], href: '/eod-report' },
+  { label: 'GST & E-Way Bill', icon: FileSpreadsheet, roles: ['Boss', 'Admin', 'Manager'], href: '/gst-reports' },
+  { label: 'Vyapar Sync', icon: RefreshCw, roles: ['Boss', 'Admin', 'Manager'], href: '/vyapar-sync' },
+  { label: 'Rate Sheets', icon: Tags, roles: ['Boss', 'Admin', 'Manager'], href: '/rate-sheets' },
+  { label: 'Trade Schemes', icon: Gift, roles: ['Boss', 'Admin', 'Manager'], href: '/schemes' },
+  { label: 'Scheme Claims', icon: FileCheck2, roles: ['Boss', 'Admin', 'Manager'], href: '/claims' },
+  { label: 'Loyalty Program', icon: Award, roles: ['Boss', 'Admin', 'Manager'], href: '/loyalty' },
   { label: 'Settings', icon: Settings, roles: ['Boss', 'Admin'], href: '/admin' },
 ];
 
 const ROLE_HOME = {
   Boss: '/boss', Admin: '/admin', Manager: '/manager',
-  Salesman: '/sales', Warehouse: '/warehouse'
+  Salesman: '/sales', Warehouse: '/warehouse', Retailer: '/portal'
 };
 
 export default function AppLayout({ children, title = '', breadcrumb = [] }) {
@@ -38,6 +50,7 @@ export default function AppLayout({ children, title = '', breadcrumb = [] }) {
   const homeHref = ROLE_HOME[role] || '/';
 
   useEffect(() => {
+    if (role === 'Retailer') return undefined;
     const fetchNotifCount = async () => {
       try {
         const res = await api.get('/notifications/unread-count');
@@ -47,7 +60,7 @@ export default function AppLayout({ children, title = '', breadcrumb = [] }) {
     fetchNotifCount();
     const interval = setInterval(fetchNotifCount, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [role]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -189,45 +202,51 @@ export default function AppLayout({ children, title = '', breadcrumb = [] }) {
             )}
           </div>
 
-          {/* Search Bar */}
-          <button
-            onClick={() => { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 100); }}
-            className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-400 hover:border-blue-300 transition"
-          >
-            <Search size={14} />
-            <span>Search...</span>
-            <kbd className="ml-2 text-[10px] bg-white border border-slate-200 rounded px-1 py-0.5 font-mono">⌘K</kbd>
-          </button>
+          {/* Search Bar (Internal roles only) */}
+          {role !== 'Retailer' && (
+            <button
+              onClick={() => { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 100); }}
+              className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-400 hover:border-blue-300 transition"
+            >
+              <Search size={14} />
+              <span>Search...</span>
+              <kbd className="ml-2 text-[10px] bg-white border border-slate-200 rounded px-1 py-0.5 font-mono">⌘K</kbd>
+            </button>
+          )}
 
           {/* Quick Actions */}
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => navigate('/orders/new')}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition"
-            >
-              <Plus size={14} />
-              <span>New Order</span>
-            </button>
-            <button
-              onClick={() => navigate('/estimates?tab=new')}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition"
-            >
-              <Plus size={14} />
-              <span>Estimate</span>
-            </button>
+            {role !== 'Retailer' && (
+              <>
+                <button
+                  onClick={() => navigate('/orders/new')}
+                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition"
+                >
+                  <Plus size={14} />
+                  <span>New Order</span>
+                </button>
+                <button
+                  onClick={() => navigate('/estimates?tab=new')}
+                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition"
+                >
+                  <Plus size={14} />
+                  <span>Estimate</span>
+                </button>
 
-            {/* Notification Bell */}
-            <button
-              onClick={() => navigate('/notifications' in window ? '/notifications' : homeHref)}
-              className="relative p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition"
-            >
-              <Bell size={18} />
-              {notifCount > 0 && (
-                <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
-                  {notifCount > 9 ? '9+' : notifCount}
-                </span>
-              )}
-            </button>
+                {/* Notification Bell */}
+                <button
+                  onClick={() => navigate('/notifications' in window ? '/notifications' : homeHref)}
+                  className="relative p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition"
+                >
+                  <Bell size={18} />
+                  {notifCount > 0 && (
+                    <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                      {notifCount > 9 ? '9+' : notifCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
 
             {/* Profile Dropdown */}
             <div className="relative">

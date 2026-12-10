@@ -20,10 +20,24 @@ const RetailerSchema = new mongoose.Schema({
   incentiveTarget: { type: Number, default: 0 }, 
   incentivePercentage: { type: Number, default: 0 }, 
 
+  // --- PRICING & RATE SHEET ---
+  pricingTier: {
+    type: String,
+    enum: ['Super Stockist', 'Distributor', 'Wholesaler', 'Retailer'],
+    default: 'Retailer',
+    index: true,
+  },
+  rateSheetId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'RateSheet',
+    default: null,
+  },
+
   // --- FINANCIALS ---
   outstandingBalance: { type: Number, default: 0 },
   creditLimit: { type: Number, default: 10000 },
   creditTermsDays: { type: Number, default: 30 },
+  loyaltyPoints: { type: Number, default: 0, min: 0 },
 
   // --- STATUS ---
   isActive: { type: Boolean, default: true },

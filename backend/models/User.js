@@ -15,8 +15,13 @@ const UserSchema = new mongoose.Schema({
   },
   role: { 
     type: String, 
-    enum: ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman'], 
+    enum: ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman', 'Retailer'], 
     default: 'Salesman'
+  },
+  retailerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Retailer',
+    default: null,
   },
   isActive: {
     type: Boolean,
@@ -53,5 +58,6 @@ UserSchema.methods.matchPassword = async function(enteredPassword) {
 };
 
 UserSchema.index({ role: 1, isActive: 1 });
+UserSchema.index({ retailerId: 1 }, { sparse: true });
 
 module.exports = mongoose.model('User', UserSchema);

@@ -36,6 +36,17 @@ const EstimateList = lazy(() => import('./pages/EstimateList'));
 const PurchaseOrderForm = lazy(() => import('./pages/PurchaseOrderForm'));
 const BeatPlanner = lazy(() => import('./pages/BeatPlanner'));
 const CreditAgingPage = lazy(() => import('./pages/CreditAgingPage'));
+const VyaparSyncConsole = lazy(() => import('./pages/VyaparSyncConsole'));
+const RateSheetManager = lazy(() => import('./pages/RateSheetManager'));
+const TradeSchemeManager = lazy(() => import('./pages/TradeSchemeManager'));
+const BatchExpiryManager = lazy(() => import('./pages/BatchExpiryManager'));
+const StockTransferManager = lazy(() => import('./pages/StockTransferManager'));
+const ReturnRMAManager = lazy(() => import('./pages/ReturnRMAManager'));
+const QuickPosInvoice = lazy(() => import('./pages/QuickPosInvoice'));
+const GstFilingConsole = lazy(() => import('./pages/GstFilingConsole'));
+const RetailerPortal = lazy(() => import('./pages/RetailerPortal'));
+const ClaimSettlementConsole = lazy(() => import('./pages/ClaimSettlementConsole'));
+const LoyaltyManager = lazy(() => import('./pages/LoyaltyManager'));
 
 function App() {
   useEffect(() => {
@@ -197,6 +208,72 @@ function App() {
           <Route path="/credit-aging" element={
             <ProtectedRoute allowedRoles={['Manager', 'Boss', 'Admin']}>
               <CreditAgingPage />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/vyapar-sync" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <VyaparSyncConsole />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/rate-sheets" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <RateSheetManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/schemes" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <TradeSchemeManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/wms/batches" element={
+            <ProtectedRoute allowedRoles={['Warehouse', 'Manager', 'Boss', 'Admin']}>
+              <BatchExpiryManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/wms/transfers" element={
+            <ProtectedRoute allowedRoles={['Warehouse', 'Manager', 'Boss', 'Admin']}>
+              <StockTransferManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/returns" element={
+            <ProtectedRoute allowedRoles={['Salesman', 'Warehouse', 'Manager', 'Boss', 'Admin']}>
+              <ReturnRMAManager />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/pos" element={
+            <ProtectedRoute allowedRoles={['Salesman', 'Manager', 'Boss', 'Admin']}>
+              <QuickPosInvoice />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/gst-reports" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <GstFilingConsole />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/portal" element={
+            <ProtectedRoute allowedRoles={['Retailer']}>
+              <RetailerPortal />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/claims" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <ClaimSettlementConsole />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/loyalty" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <LoyaltyManager />
             </ProtectedRoute>
           } />
 

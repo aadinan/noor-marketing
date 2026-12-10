@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import api from '../api/axios';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import { Store, User, Phone, MapPin, FileText, TrendingUp, Save, ArrowLeft, Percent, ShieldCheck } from 'lucide-react';
+import { Store, User, Phone, MapPin, FileText, TrendingUp, Save, ArrowLeft, Percent, ShieldCheck, Layers } from 'lucide-react';
+import { PRICING_TIERS } from '../utils/pricingHelper';
 
 const AddRetailer = () => {
   const navigate = useNavigate();
@@ -15,6 +16,7 @@ const AddRetailer = () => {
     gstNumber: '',
     city: '',
     address: '',
+    pricingTier: 'Retailer',
     creditLimit: 10000,
     incentiveStaffName: '',
     incentiveStaffPhone: '',
@@ -42,6 +44,7 @@ const AddRetailer = () => {
       ownerName: formData.ownerName,
       phoneNumber: formData.phoneNumber,
       gstNumber: formData.gstNumber,
+      pricingTier: formData.pricingTier,
       creditLimit: Number(formData.creditLimit),
 
       // Address Object Construction
@@ -121,9 +124,26 @@ const AddRetailer = () => {
             </div>
           </div>
 
-          <div>
-            <label className="text-xs font-bold text-gray-500 mb-1">Full Address (Optional)</label>
-            <input type="text" name="address" placeholder="Street / Area / Building" onChange={handleChange} className="w-full outline-none text-sm text-gray-600 placeholder-gray-300" />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs font-bold text-gray-500 flex items-center gap-2 mb-1">
+                <Layers size={14} /> Pricing Tier *
+              </label>
+              <select
+                name="pricingTier"
+                value={formData.pricingTier}
+                onChange={handleChange}
+                className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 outline-none focus:border-blue-500"
+              >
+                {PRICING_TIERS.map((tier) => (
+                  <option key={tier} value={tier}>{tier}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 mb-1 block">Full Address (Optional)</label>
+              <input type="text" name="address" placeholder="Street / Area / Building" onChange={handleChange} className="w-full outline-none border-b border-gray-200 py-2 text-sm text-gray-600 placeholder-gray-300" />
+            </div>
           </div>
         </div>
 

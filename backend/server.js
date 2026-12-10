@@ -52,11 +52,18 @@ const { requestLogger, getMetricsSnapshot } = require('./middleware/requestLogge
 const { protect, authorize } = require('./middleware/authMiddleware');
 
 app.use(requestLogger);
-app.use(express.json({
+// Global JSON parser (exempts /api/connectors/vyapar/sync which uses its own 15mb limit)
+const defaultJsonParser = express.json({
   verify: (req, _res, buf) => {
     req.rawBody = buf;
   },
-}));
+});
+app.use((req, res, next) => {
+  if (req.path === '/api/connectors/vyapar/sync') {
+    return next();
+  }
+  return defaultJsonParser(req, res, next);
+});
 app.use(require('./middleware/sanitize'));
 
 // Public Liveness & MongoDB Readiness Health Endpoint (exempt from RBAC & rate limiting)
@@ -102,6 +109,7 @@ app.use('/api', (req, res, next) => {
   const isExempt =
     req.path.startsWith('/auth') ||
     req.path.startsWith('/integration') ||
+    req.path.startsWith('/connectors') ||
     req.path === '/health' ||
     req.path === '/metrics';
   if (mongoose.connection.readyState !== 1 && !isExempt) {
@@ -143,6 +151,17 @@ const deliveryRoutes = require('./routes/deliveryRoutes');
 const incentiveRoutes = require('./routes/incentiveRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const beatRoutes = require('./routes/beatRoutes');
+const vyaparRoutes = require('./routes/vyaparRoutes');
+const rateSheetRoutes = require('./routes/rateSheetRoutes');
+const tradeSchemeRoutes = require('./routes/tradeSchemeRoutes');
+const warehouseRoutes = require('./routes/warehouseRoutes');
+const batchRoutes = require('./routes/batchRoutes');
+const transferRoutes = require('./routes/transferRoutes');
+const returnRoutes = require('./routes/returnRoutes');
+const gstRoutes = require('./routes/gstRoutes');
+const portalRoutes = require('./routes/portalRoutes');
+const claimRoutes = require('./routes/claimRoutes');
+const loyaltyRoutes = require('./routes/loyaltyRoutes');
 
 // Import Error Handler
 const { errorHandler } = require('./middleware/errorHandler');
@@ -170,6 +189,17 @@ app.use('/api/deliveries', deliveryRoutes);
 app.use('/api/incentives', incentiveRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/beats', beatRoutes);
+app.use('/api/connectors/vyapar', vyaparRoutes);
+app.use('/api/rate-sheets', rateSheetRoutes);
+app.use('/api/schemes', tradeSchemeRoutes);
+app.use('/api/warehouses', warehouseRoutes);
+app.use('/api/batches', batchRoutes);
+app.use('/api/transfers', transferRoutes);
+app.use('/api/returns', returnRoutes);
+app.use('/api/gst', gstRoutes);
+app.use('/api/portal', portalRoutes);
+app.use('/api/claims', claimRoutes);
+app.use('/api/loyalty', loyaltyRoutes);
 
 // Serve built frontend static assets & SPA fallback (Express 5 compatible)
 const frontendDistPath = path.join(__dirname, '../frontend/dist');

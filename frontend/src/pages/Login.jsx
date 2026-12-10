@@ -22,7 +22,8 @@ const Login = () => {
       localStorage.setItem('user', JSON.stringify({
         username: res.data.username,
         role: res.data.role,
-        id: res.data._id
+        id: res.data._id,
+        retailerId: res.data.retailerId || null,
       }));
 
       const role = res.data.role;
@@ -33,6 +34,7 @@ const Login = () => {
         case 'Manager': navigate('/manager'); break;
         case 'Warehouse': navigate('/warehouse'); break;
         case 'Salesman': navigate('/sales'); break;
+        case 'Retailer': navigate('/portal'); break;
         default: navigate('/');
       }
 

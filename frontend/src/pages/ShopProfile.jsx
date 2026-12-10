@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { PRICING_TIERS, getTierBadgeClass } from '../utils/pricingHelper';
 
 const ShopProfile = () => {
   const { id } = useParams();
@@ -20,6 +21,7 @@ const ShopProfile = () => {
   const [savingEdit, setSavingEdit] = useState(false);
   const [freezing, setFreezing] = useState(false);
   const [editData, setEditData] = useState({});
+  const [rateSheets, setRateSheets] = useState([]);
   const [confirmAction, setConfirmAction] = useState(null); // 'freeze' | 'delete' | null
 
   const user = JSON.parse(localStorage.getItem('user') || '{}');
@@ -29,17 +31,21 @@ const ShopProfile = () => {
     let active = true;
     const loadShop = async () => {
       try {
-        const [shopRes, ordersRes] = await Promise.all([
+        const [shopRes, ordersRes, sheetsRes] = await Promise.all([
           api.get(`/retailers/${id}`),
           api.get(`/orders?retailer=${id}`).catch(() => ({ data: [] })),
+          canManage ? api.get('/rate-sheets?isActive=true&limit=200').catch(() => ({ data: { data: [] } })) : Promise.resolve({ data: { data: [] } }),
         ]);
         if (!active) return;
         setShop(shopRes.data);
+        setRateSheets(Array.isArray(sheetsRes.data?.data) ? sheetsRes.data.data : []);
         setEditData({
           shopName: shopRes.data.shopName,
           ownerName: shopRes.data.ownerName,
           phoneNumber: shopRes.data.phoneNumber,
           creditLimit: shopRes.data.creditLimit,
+          pricingTier: shopRes.data.pricingTier || 'Retailer',
+          rateSheetId: shopRes.data.rateSheetId?._id || shopRes.data.rateSheetId || '',
           'address.city': shopRes.data.address?.city,
           'address.line1': shopRes.data.address?.line1,
         });
@@ -53,7 +59,7 @@ const ShopProfile = () => {
     };
     loadShop();
     return () => { active = false; };
-  }, [id]);
+  }, [id, canManage]);
 
   const handleSaveEdit = async () => {
     setSavingEdit(true);
@@ -62,12 +68,16 @@ const ShopProfile = () => {
         shopName: editData.shopName,
         ownerName: editData.ownerName,
         phoneNumber: editData.phoneNumber,
-        creditLimit: Number(editData.creditLimit),
         address: {
           city: editData['address.city'],
           line1: editData['address.line1'],
         },
       };
+      if (canManage) {
+        updatePayload.creditLimit = Number(editData.creditLimit);
+        updatePayload.pricingTier = editData.pricingTier || 'Retailer';
+        updatePayload.rateSheetId = editData.rateSheetId || null;
+      }
       const res = await api.put(`/retailers/${id}`, updatePayload);
       setShop(res.data.data);
       setEditMode(false);
@@ -191,14 +201,39 @@ const ShopProfile = () => {
                 onChange={(e) => setEditData({ ...editData, phoneNumber: e.target.value })}
                 placeholder="Phone"
               />
-              <input
-                type="number"
-                className="bg-slate-800 text-white px-4 py-2 rounded-lg outline-none text-sm"
-                value={editData.creditLimit || ''}
-                onChange={(e) => setEditData({ ...editData, creditLimit: e.target.value })}
-                placeholder="Credit Limit"
-              />
+              {canManage && (
+                <input
+                  type="number"
+                  className="bg-slate-800 text-white px-4 py-2 rounded-lg outline-none text-sm"
+                  value={editData.creditLimit || ''}
+                  onChange={(e) => setEditData({ ...editData, creditLimit: e.target.value })}
+                  placeholder="Credit Limit"
+                />
+              )}
             </div>
+            {canManage && (
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  className="bg-slate-800 text-white px-3 py-2 rounded-lg outline-none text-sm"
+                  value={editData.pricingTier || 'Retailer'}
+                  onChange={(e) => setEditData({ ...editData, pricingTier: e.target.value })}
+                >
+                  {PRICING_TIERS.map((tier) => (
+                    <option key={tier} value={tier}>{tier}</option>
+                  ))}
+                </select>
+                <select
+                  className="bg-slate-800 text-white px-3 py-2 rounded-lg outline-none text-sm"
+                  value={editData.rateSheetId || ''}
+                  onChange={(e) => setEditData({ ...editData, rateSheetId: e.target.value })}
+                >
+                  <option value="">Auto Tier Rate Sheet</option>
+                  {rateSheets.map((rs) => (
+                    <option key={rs._id} value={rs._id}>{rs.name} ({rs.tier})</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="flex gap-2 mt-3">
               <button
                 onClick={handleSaveEdit}
@@ -222,7 +257,12 @@ const ShopProfile = () => {
                 <Store size={28} />
               </div>
               <div>
-                <h2 className="text-2xl font-black">{shop.shopName}</h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-2xl font-black">{shop.shopName}</h2>
+                  <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${getTierBadgeClass(shop.pricingTier || 'Retailer')}`}>
+                    {shop.pricingTier || 'Retailer'}
+                  </span>
+                </div>
                 <p className="text-slate-400 text-sm">{shop.ownerName}</p>
               </div>
             </div>
@@ -353,6 +393,20 @@ const ShopProfile = () => {
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
           <h3 className="font-black text-slate-800 mb-3">Shop Details</h3>
           <div className="space-y-2 text-sm">
+            <div className="flex justify-between">
+              <span className="text-gray-500">Pricing Tier</span>
+              <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${getTierBadgeClass(shop.pricingTier || 'Retailer')}`}>
+                {shop.pricingTier || 'Retailer'}
+              </span>
+            </div>
+            {shop.rateSheetId && (
+              <div className="flex justify-between">
+                <span className="text-gray-500">Assigned Rate Sheet</span>
+                <span className="font-bold text-indigo-700">
+                  {rateSheets.find((rs) => String(rs._id) === String(shop.rateSheetId?._id || shop.rateSheetId))?.name || 'Custom Rate Sheet'}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-gray-500">GST Number</span>
               <span className="font-bold text-gray-800">{shop.gstNumber || 'Not set'}</span>

@@ -4,6 +4,8 @@ const ProductSchema = new mongoose.Schema({
   // --- 1. IDENTITY ---
   sku: { type: String, required: true, unique: true, uppercase: true, trim: true, index: true },
   productCode: { type: String, required: true, index: true }, // Catalog Number
+  hsnCode: { type: String, trim: true, uppercase: true, index: true },
+  barcode: { type: String, trim: true },
   name: { type: String, required: true }, 
   brand: { type: String, required: true, index: true }, 
   category: { type: String, required: true, index: true }, 
@@ -12,6 +14,18 @@ const ProductSchema = new mongoose.Schema({
   basePrice: { type: Number, required: true, min: 0 }, // Wholesale Price
   mrp: { type: Number, required: true, min: 0 }, 
   isActive: { type: Boolean, default: true },
+  trackingMode: {
+    type: String,
+    enum: ['NONE', 'BATCH', 'SERIAL'],
+    default: 'NONE',
+    index: true
+  },
+  minShelfLifeDays: { type: Number, default: 0, min: 0 },
+  valuationMethod: {
+    type: String,
+    enum: ['FIFO', 'WEIGHTED_AVG'],
+    default: 'FIFO'
+  },
 
   // --- 3. WAREHOUSE & INVENTORY ---
   inventory: {
@@ -103,6 +117,7 @@ ProductSchema.pre('save', async function() {
 
 // --- 7. INDEXES ---
 ProductSchema.index({ category: 1, isActive: 1 });
+ProductSchema.index({ barcode: 1 }, { unique: true, sparse: true });
 ProductSchema.index({ brand: 1, isActive: 1 });
 ProductSchema.index({ 'inventory.stockCount': 1 });
 ProductSchema.index({ 'inventory.location.zone': 1 });

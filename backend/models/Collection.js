@@ -10,7 +10,7 @@ const CollectionSchema = new mongoose.Schema({
 
   // PAYMENT DETAILS
   amountCollected: { type: Number, required: true },
-  paymentMode: { type: String, enum: ['Cash', 'UPI', 'Cheque', 'Bank Transfer', 'NEFT'], required: true },
+  paymentMode: { type: String, enum: ['Cash', 'UPI', 'Card', 'Cheque', 'Bank Transfer', 'NEFT'], required: true },
   referenceNumber: { type: String, default: '' }, // Cheque No / UPI ID
   note: { type: String },
 
@@ -22,8 +22,10 @@ const CollectionSchema = new mongoose.Schema({
     default: 'None'
   },
 
-  // OFFLINE SYNC
+  // OFFLINE SYNC & EXTERNAL CONNECTOR
   clientSyncId: { type: String, trim: true },
+  source: { type: String, enum: ['ERP', 'VYAPAR'], default: 'ERP', index: true },
+  externalVoucherRef: { type: String, trim: true },
   isOfflineEntry: { type: Boolean, default: false },
   syncedAt: { type: Date, default: Date.now }
 }, { timestamps: true });

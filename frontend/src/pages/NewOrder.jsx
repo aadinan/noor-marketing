@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import api from '../api/axios';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
-import { AlertTriangle, ExternalLink, RefreshCw, ShoppingCart, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, RefreshCw, ShoppingCart, Plus, Trash2, Gift, Tag, Sparkles } from 'lucide-react';
 import ManagerPINModal from '../components/ManagerPINModal';
 import AddShopModal from '../components/AddShopModal';
 import AddProductModal from '../components/AddProductModal';
 import { useSearchParams } from 'react-router-dom';
+import { getTierBadgeClass } from '../utils/pricingHelper';
 
 const NewOrder = () => {
   const navigate = useNavigate();
@@ -21,6 +22,9 @@ const NewOrder = () => {
   const [selectedRetailer, setSelectedRetailer] = useState('');
   const [cart, setCart] = useState([]);
   const [paymentTerms, setPaymentTerms] = useState('Weekly Credit');
+  const [promoCode, setPromoCode] = useState('');
+  const [pricingPreview, setPricingPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('All');
 
@@ -71,6 +75,43 @@ const NewOrder = () => {
 
   const loadData = () => setReloadKey((k) => k + 1);
 
+  // Live Rate Sheet & Trade Scheme Preview (debounced)
+  useEffect(() => {
+    if (!selectedRetailer || cart.length === 0) {
+      setPricingPreview(null);
+      setPreviewLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setPreviewLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.post('/schemes/evaluate', {
+          retailerId: selectedRetailer,
+          items: cart.map((item) => ({ product: item.product, quantity: item.quantity })),
+          paymentTerms: paymentTerms === 'Ready Cash' ? 'Ready Cash' : 'Credit',
+          promoCode: promoCode.trim(),
+        });
+        if (active && res.data?.success) {
+          setPricingPreview(res.data.data);
+        }
+      } catch (err) {
+        if (active) {
+          console.error('Scheme preview error:', err);
+          setPricingPreview(null);
+        }
+      } finally {
+        if (active) setPreviewLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [selectedRetailer, cart, paymentTerms, promoCode]);
+
   const addToCart = (product) => {
     const existing = cart.find(item => item.product === product._id);
 
@@ -99,10 +140,25 @@ const NewOrder = () => {
   };
 
   const calculateTotal = () => {
+    if (pricingPreview) {
+      return {
+        gross: pricingPreview.grossTotal ?? 0,
+        schemeDiscount: pricingPreview.schemeDiscountTotal ?? 0,
+        readyCashDiscount: pricingPreview.readyCashDiscount ?? 0,
+        discount: pricingPreview.totalDiscount ?? 0,
+        net: pricingPreview.netPayable ?? 0,
+      };
+    }
     const gross = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    // Logic: Ready Cash Discount (2%)
-    const discount = paymentTerms === 'Ready Cash' ? (gross * 0.02) : 0;
-    return { gross, discount, net: gross - discount };
+    // Fallback local calculation when no retailer is selected yet
+    const readyCashDiscount = paymentTerms === 'Ready Cash' ? (gross * 0.02) : 0;
+    return {
+      gross,
+      schemeDiscount: 0,
+      readyCashDiscount,
+      discount: readyCashDiscount,
+      net: gross - readyCashDiscount,
+    };
   };
 
   const handleEstimate = async () => {
@@ -138,11 +194,16 @@ const NewOrder = () => {
       retailerId: selectedRetailer,
       items: cart,
       paymentTerms,
+      promoCode: promoCode.trim() || undefined,
       managerPIN // Passed only if credit limit is hit
     };
 
     try {
       const res = await api.post('/orders', payload);
+
+      if (Array.isArray(res.data?.warnings) && res.data.warnings.length > 0) {
+        res.data.warnings.forEach((w) => toast.warning(w));
+      }
 
       if (res.data.message && res.data.message.includes("Yellow State")) {
         toast.warning("Order placed with Manager Override!");
@@ -182,10 +243,13 @@ const NewOrder = () => {
     toast.error("Order Cancelled by User");
   };
 
-  const { discount, net } = calculateTotal();
+  const { gross, schemeDiscount, readyCashDiscount, discount, net } = calculateTotal();
+  const previewPriceByProduct = new Map(
+    (pricingPreview?.items || []).map((item) => [String(item.product), item])
+  );
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 pb-32">
+    <div className="min-h-screen bg-gray-50 p-4 pb-64">
       <h1 className="text-2xl font-black mb-4 text-slate-800 flex items-center gap-2">
         <ShoppingCart /> New Order
       </h1>
@@ -206,7 +270,7 @@ const NewOrder = () => {
           <option value="">-- Choose Client --</option>
           {retailers.map(r => (
             <option key={r._id} value={r._id}>
-              {r.shopName} (Due: ₹{r.outstandingBalance})
+              {r.shopName} [{r.pricingTier || 'Retailer'}] (Due: ₹{r.outstandingBalance})
             </option>
           ))}
         </select>
@@ -230,7 +294,12 @@ const NewOrder = () => {
             <div className="flex justify-between items-center">
               <div>
                 <p className="text-xs font-bold uppercase text-gray-500">Credit Status</p>
-                <p className="font-bold text-gray-800">{shop.shopName}</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="font-bold text-gray-800">{shop.shopName}</p>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${getTierBadgeClass(shop.pricingTier || 'Retailer')}`}>
+                    {shop.pricingTier || 'Retailer'}
+                  </span>
+                </div>
               </div>
               <div className="text-right">
                 <p className="text-xs text-gray-500">Outstanding / Limit</p>
@@ -321,39 +390,117 @@ const NewOrder = () => {
         )}
       </div>
 
-      {/* 3. CART & PAYMENT TERMS */}
+      {/* 3. CART, SCHEMES & PAYMENT TERMS */}
       {cart.length > 0 && (
-        <div className="fixed bottom-0 left-0 right-0 bg-white shadow-[0_-5px_20px_rgba(0,0,0,0.1)] p-5 rounded-t-3xl border-t border-gray-100 z-50">
+        <div className="fixed bottom-0 left-0 right-0 bg-white shadow-[0_-5px_20px_rgba(0,0,0,0.1)] p-4 rounded-t-3xl border-t border-gray-100 z-50 max-h-[65vh] overflow-y-auto">
 
-          <div className="flex justify-between items-center mb-4 border-b border-gray-100 pb-2">
-            <span className="text-xs font-bold text-gray-400 uppercase">Payment Terms</span>
-            <select
-              className="bg-blue-50 text-blue-700 text-sm font-bold p-2 rounded-lg outline-none"
-              value={paymentTerms}
-              onChange={(e) => setPaymentTerms(e.target.value)}
-            >
-              <option value="Weekly Credit">Weekly Credit</option>
-              <option value="Ready Cash">Ready Cash (-2%)</option>
-            </select>
+          <div className="flex flex-wrap justify-between items-center gap-2 mb-3 border-b border-gray-100 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-gray-400 uppercase">Payment Terms</span>
+              <select
+                className="bg-blue-50 text-blue-700 text-xs font-bold p-2 rounded-lg outline-none"
+                value={paymentTerms}
+                onChange={(e) => setPaymentTerms(e.target.value)}
+              >
+                <option value="Weekly Credit">Weekly Credit</option>
+                <option value="Ready Cash">Ready Cash (-2%)</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Tag size={14} className="text-indigo-500" />
+              <input
+                type="text"
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                placeholder="Promo code"
+                className="w-32 text-xs font-mono uppercase bg-indigo-50/70 border border-indigo-200 rounded-lg px-2.5 py-1.5 outline-none focus:border-indigo-500"
+              />
+            </div>
           </div>
 
-          <div className="space-y-1 mb-4 max-h-32 overflow-y-auto">
-            {cart.map(item => (
-              <div key={item.product} className="flex justify-between text-sm">
-                <span>{item.name} x {item.quantity}</span>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono">₹{item.price * item.quantity}</span>
-                  <Trash2 size={14} className="text-red-400 cursor-pointer hover:text-red-600" onClick={() => removeFromCart(item.product)} />
+          {pricingPreview?.promoCodeError && (
+            <p className="text-xs text-red-600 font-semibold mb-2">
+              Promo: {pricingPreview.promoCodeError}
+            </p>
+          )}
+
+          <div className="space-y-1.5 mb-3 max-h-36 overflow-y-auto">
+            {cart.map((item) => {
+              const resolved = previewPriceByProduct.get(String(item.product));
+              const unitPrice = resolved ? resolved.unitPrice : item.price;
+              const lineTotal = resolved ? resolved.subTotal : (item.price * item.quantity);
+              const hasCustomRate = resolved && resolved.priceSource !== 'BASE_PRICE';
+              return (
+                <div key={item.product} className="flex justify-between items-center text-sm gap-2">
+                  <div className="min-w-0">
+                    <span className="font-medium text-slate-800">{item.name} × {item.quantity}</span>
+                    {hasCustomRate && (
+                      <span className="ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">
+                        {resolved.rateSheetName || resolved.priceSource.replace('_', ' ')} (₹{unitPrice})
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono font-semibold">₹{Number(lineTotal).toLocaleString()}</span>
+                    <Trash2 size={14} className="text-red-400 cursor-pointer hover:text-red-600" onClick={() => removeFromCart(item.product)} />
+                  </div>
                 </div>
+              );
+            })}
+
+            {(pricingPreview?.freeItems || []).map((freeItem, idx) => (
+              <div key={`free-${freeItem.product}-${idx}`} className="flex justify-between items-center text-xs bg-emerald-50 text-emerald-800 px-2.5 py-1.5 rounded-lg border border-emerald-200">
+                <span className="font-bold flex items-center gap-1.5">
+                  <Gift size={13} className="text-emerald-600" />
+                  FREE: {freeItem.productName || freeItem.name} × {freeItem.quantity}
+                </span>
+                <span className="font-mono font-black text-emerald-700">₹0</span>
               </div>
             ))}
           </div>
 
-          <div className="flex justify-between items-end mb-4">
+          {(pricingPreview?.appliedSchemes?.length > 0 || pricingPreview?.warnings?.length > 0) && (
+            <div className="mb-3 space-y-1.5">
+              {pricingPreview?.appliedSchemes?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {pricingPreview.appliedSchemes.map((s) => (
+                    <span
+                      key={String(s.schemeId)}
+                      className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                        s.budgetExceeded
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      <Sparkles size={11} />
+                      {s.name}
+                      {s.discountAmount > 0 ? ` (-₹${Number(s.discountAmount).toLocaleString()})` : ''}
+                      {s.budgetExceeded ? ' [Budget Cap Warning]' : ''}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(pricingPreview?.warnings || []).map((warning, i) => (
+                <p key={i} className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 flex items-center gap-1">
+                  <AlertTriangle size={12} className="shrink-0" /> {warning}
+                </p>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-between items-end gap-3">
             <div>
-              <p className="text-xs text-gray-400">Total Payable</p>
-              <p className="text-2xl font-black text-slate-900">₹{net.toLocaleString()}</p>
-              {discount > 0 && <p className="text-xs text-green-600 font-bold">Included Discount: ₹{discount}</p>}
+              <p className="text-xs text-gray-400">
+                Total Payable {previewLoading ? '· Calculating schemes...' : ''}
+              </p>
+              <p className="text-2xl font-black text-slate-900">₹{Number(net).toLocaleString()}</p>
+              {discount > 0 && (
+                <p className="text-[11px] text-green-600 font-bold">
+                  Gross ₹{Number(gross).toLocaleString()}
+                  {schemeDiscount > 0 ? ` · Schemes -₹${Number(schemeDiscount).toLocaleString()}` : ''}
+                  {readyCashDiscount > 0 ? ` · Ready Cash -₹${Number(readyCashDiscount).toLocaleString()}` : ''}
+                </p>
+              )}
             </div>
             <div className="flex gap-2">
               <button

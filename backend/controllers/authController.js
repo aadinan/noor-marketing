@@ -55,16 +55,21 @@ exports.login = async (req, res) => {
     const isMatch = await user.matchPassword(password);
 
     if (isMatch) {
-      const token = jwt.sign(
-        { id: user._id, role: user.role, tokenVersion: user.tokenVersion || 0 },
-        getJwtSecret(),
-        { expiresIn: '30d' }
-      );
+      const tokenPayload = {
+        id: user._id,
+        role: user.role,
+        tokenVersion: user.tokenVersion || 0,
+      };
+      if (user.retailerId) {
+        tokenPayload.retailerId = user.retailerId;
+      }
+      const token = jwt.sign(tokenPayload, getJwtSecret(), { expiresIn: '30d' });
 
       return res.json({
         _id: user._id,
         username: user.username,
         role: user.role,
+        retailerId: user.retailerId || null,
         token: token,
       });
     } else {

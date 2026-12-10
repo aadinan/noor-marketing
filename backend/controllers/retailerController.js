@@ -1,6 +1,7 @@
 // backend/controllers/retailerController.js
 const Retailer = require('../models/Retailer');
 const { getSafeStringParam, escapeRegex, getPaginationParams } = require('../utils/sanitizeQuery');
+const { VALID_PRICING_TIERS } = require('../services/pricingAndSchemeService');
 
 // @desc    Register a new Retailer (Shop)
 // @route   POST /api/retailers
@@ -13,6 +14,8 @@ exports.createRetailer = async (req, res) => {
       gstNumber,
       address,
       creditLimit,
+      pricingTier,
+      rateSheetId,
       // Optionals
       incentiveStaffName,
       incentiveStaffPhone,
@@ -40,6 +43,9 @@ exports.createRetailer = async (req, res) => {
     const safeCreditLimit = isPrivilegedCreator && creditLimit !== undefined
       ? Number(creditLimit)
       : 10000;
+    // Guardrail 1: Salesman may choose pricingTier during onboarding; rateSheetId restricted to Admin/Boss/Manager
+    const safePricingTier = VALID_PRICING_TIERS.includes(pricingTier) ? pricingTier : 'Retailer';
+    const safeRateSheetId = isPrivilegedCreator && rateSheetId ? rateSheetId : null;
 
     const retailer = new Retailer({
       shopName,
@@ -47,6 +53,8 @@ exports.createRetailer = async (req, res) => {
       phoneNumber,
       gstNumber,
       address, // Ensure this is an object: { line1, city }
+      pricingTier: safePricingTier,
+      rateSheetId: safeRateSheetId,
       creditLimit: Number.isFinite(safeCreditLimit) && safeCreditLimit >= 0 ? safeCreditLimit : 10000,
 
       incentiveStaffName: incentiveStaffName || "",
@@ -197,7 +205,8 @@ exports.updateRetailer = async (req, res) => {
       'incentivePercentage',
       'incentiveTarget',
     ];
-    const PRIVILEGED_FIELDS = ['creditLimit', 'isActive', 'assignedSalesman', 'creditFrozen', 'freezeReason'];
+    // Guardrail 1: Changing pricingTier or rateSheetId on PUT /api/retailers/:id is restricted to Admin, Boss, Manager
+    const PRIVILEGED_FIELDS = ['creditLimit', 'isActive', 'assignedSalesman', 'creditFrozen', 'freezeReason', 'pricingTier', 'rateSheetId'];
     const isPrivileged = req.user && ['Admin', 'Boss', 'Manager'].includes(req.user.role);
 
     const allowedKeys = isPrivileged
