@@ -19,7 +19,13 @@ const protect = async (req, res, next) => {
         if (process.env.NODE_ENV === 'production') {
           return res.status(503).json({ message: 'Service temporarily unavailable (database offline)' });
         }
-        req.user = { _id: decoded.id, id: decoded.id, role: decoded.role, username: decoded.username || 'Demo User' };
+        req.user = {
+          _id: decoded.id,
+          id: decoded.id,
+          role: decoded.role,
+          username: decoded.username || 'Demo User',
+          retailerId: decoded.retailerId || null,
+        };
         return next();
       }
 

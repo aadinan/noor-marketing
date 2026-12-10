@@ -159,6 +159,9 @@ const batchRoutes = require('./routes/batchRoutes');
 const transferRoutes = require('./routes/transferRoutes');
 const returnRoutes = require('./routes/returnRoutes');
 const gstRoutes = require('./routes/gstRoutes');
+const portalRoutes = require('./routes/portalRoutes');
+const claimRoutes = require('./routes/claimRoutes');
+const loyaltyRoutes = require('./routes/loyaltyRoutes');
 
 // Import Error Handler
 const { errorHandler } = require('./middleware/errorHandler');
@@ -194,6 +197,9 @@ app.use('/api/batches', batchRoutes);
 app.use('/api/transfers', transferRoutes);
 app.use('/api/returns', returnRoutes);
 app.use('/api/gst', gstRoutes);
+app.use('/api/portal', portalRoutes);
+app.use('/api/claims', claimRoutes);
+app.use('/api/loyalty', loyaltyRoutes);
 
 // Serve built frontend static assets & SPA fallback (Express 5 compatible)
 const frontendDistPath = path.join(__dirname, '../frontend/dist');

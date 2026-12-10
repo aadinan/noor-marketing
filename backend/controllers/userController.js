@@ -1,6 +1,9 @@
 const User = require('../models/User');
+const Retailer = require('../models/Retailer');
 const AuditLog = require('../models/AuditLog');
 const { computeAuditDiff } = require('../utils/auditDiff');
+
+const ALLOWED_ROLES = ['Boss', 'Admin', 'Manager', 'Warehouse', 'Salesman', 'Retailer'];
 
 // --- HELPER: Internal Audit Logger ---
 // We use this internally so we don't repeat code
@@ -24,6 +27,7 @@ exports.getAllUsers = async (req, res) => {
     // Hide passwords from the result
     const users = await User.find()
       .select('-password')
+      .populate('retailerId', 'shopName phoneNumber')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -34,25 +38,50 @@ exports.getAllUsers = async (req, res) => {
   }
 };
 
-// @desc    Create New Staff Member
+// @desc    Create New Staff / Portal Retailer Member
 // @route   POST /api/users
 exports.createUser = async (req, res) => {
   try {
-    const { username, password, role } = req.body;
+    const { username, password, role, retailerId } = req.body || {};
+
+    if (!username || !password) {
+      return res.status(400).json({ message: 'Username and password are required' });
+    }
+    const targetRole = role || 'Salesman';
+    if (!ALLOWED_ROLES.includes(targetRole)) {
+      return res.status(400).json({ message: `Invalid role '${targetRole}'` });
+    }
+
+    let resolvedRetailerId = null;
+    if (targetRole === 'Retailer') {
+      if (!retailerId) {
+        return res.status(400).json({ message: 'retailerId is required when creating a Retailer portal user' });
+      }
+      const retailerExists = await Retailer.findById(retailerId).select('_id').lean();
+      if (!retailerExists) {
+        return res.status(404).json({ message: 'Linked Retailer account not found' });
+      }
+      resolvedRetailerId = retailerExists._id;
+    }
 
     // 1. Check if user exists
-    const userExists = await User.findOne({ username });
+    const userExists = await User.findOne({ username: String(username).trim() });
     if (userExists) return res.status(400).json({ message: "Username already taken" });
 
     // 2. Create User (Password hashing happens in Model pre-save)
-    const newUser = await User.create({ username, password, role });
+    const newUser = await User.create({
+      username: String(username).trim(),
+      password,
+      role: targetRole,
+      retailerId: resolvedRetailerId,
+    });
 
-    // 3. AUDIT LOG: Record who hired this person
+    // 3. AUDIT LOG: Record who provisioned this account
     await logAction(
-      'USER_CREATED', 
-      req.user.id, 
-      newUser._id, 
-      { role: newUser.role, username: newUser.username },
+      'USER_CREATED',
+      req.user.id,
+      newUser._id,
+      { role: newUser.role, username: newUser.username, retailerId: resolvedRetailerId },
       req.ip
     );
 
@@ -60,6 +89,7 @@ exports.createUser = async (req, res) => {
       _id: newUser._id,
       username: newUser.username,
       role: newUser.role,
+      retailerId: newUser.retailerId || null,
       isActive: newUser.isActive,
       createdAt: newUser.createdAt,
     };
@@ -70,23 +100,44 @@ exports.createUser = async (req, res) => {
   }
 };
 
-// @desc    Update User Role or Password
+// @desc    Update User Role, Retailer link, or Password
 // @route   PUT /api/users/:id
 exports.updateUser = async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ message: "User not found" });
 
-    const { role, password, isActive } = req.body;
+    const { role, password, isActive, retailerId } = req.body || {};
     const oldRole = user.role;
+
+    if (role && !ALLOWED_ROLES.includes(role)) {
+      return res.status(400).json({ message: `Invalid role '${role}'` });
+    }
+
+    const nextRole = role || user.role;
+    if (nextRole === 'Retailer') {
+      const candidateRetailerId = retailerId !== undefined ? retailerId : user.retailerId;
+      if (!candidateRetailerId) {
+        return res.status(400).json({ message: 'retailerId is required for Retailer role' });
+      }
+      if (retailerId !== undefined) {
+        const exists = await Retailer.findById(retailerId).select('_id').lean();
+        if (!exists) {
+          return res.status(404).json({ message: 'Linked Retailer account not found' });
+        }
+        user.retailerId = exists._id;
+      }
+    } else if (role && role !== 'Retailer') {
+      user.retailerId = null;
+    }
 
     // Update Fields
     if (role) user.role = role;
     if (password) user.password = password; // Will be re-hashed by Model
     if (typeof isActive === 'boolean') user.isActive = isActive;
 
-    // Revoke existing JWTs whenever role, password, or active status changes
-    if (role || password || typeof isActive === 'boolean') {
+    // Revoke existing JWTs whenever role, password, retailer link, or active status changes
+    if (role || password || typeof isActive === 'boolean' || retailerId !== undefined) {
       user.tokenVersion = (user.tokenVersion || 0) + 1;
     }
 

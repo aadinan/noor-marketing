@@ -44,6 +44,9 @@ const StockTransferManager = lazy(() => import('./pages/StockTransferManager'));
 const ReturnRMAManager = lazy(() => import('./pages/ReturnRMAManager'));
 const QuickPosInvoice = lazy(() => import('./pages/QuickPosInvoice'));
 const GstFilingConsole = lazy(() => import('./pages/GstFilingConsole'));
+const RetailerPortal = lazy(() => import('./pages/RetailerPortal'));
+const ClaimSettlementConsole = lazy(() => import('./pages/ClaimSettlementConsole'));
+const LoyaltyManager = lazy(() => import('./pages/LoyaltyManager'));
 
 function App() {
   useEffect(() => {
@@ -253,6 +256,24 @@ function App() {
           <Route path="/gst-reports" element={
             <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
               <GstFilingConsole />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/portal" element={
+            <ProtectedRoute allowedRoles={['Retailer']}>
+              <RetailerPortal />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/claims" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <ClaimSettlementConsole />
+            </ProtectedRoute>
+          } />
+
+          <Route path="/loyalty" element={
+            <ProtectedRoute allowedRoles={['Admin', 'Boss', 'Manager']}>
+              <LoyaltyManager />
             </ProtectedRoute>
           } />
 

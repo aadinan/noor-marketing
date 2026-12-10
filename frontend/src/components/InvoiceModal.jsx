@@ -31,7 +31,7 @@ const UpiQrCard = ({ upiQr, compact = false }) => {
   );
 };
 
-const InvoiceModalBody = ({ orderId, initialPayload = null, onClose }) => {
+const InvoiceModalBody = ({ orderId, initialPayload = null, invoiceEndpoint = null, hideWhatsAppApi = false, onClose }) => {
   const [loading, setLoading] = useState(!initialPayload);
   const [payload, setPayload] = useState(initialPayload);
   const [viewMode, setViewMode] = useState('invoice'); // 'invoice' | 'thermal'
@@ -46,7 +46,8 @@ const InvoiceModalBody = ({ orderId, initialPayload = null, onClose }) => {
     if (!orderId) return undefined;
     let active = true;
     setLoading(true);
-    api.get(`/orders/${orderId}/invoice`)
+    const targetUrl = invoiceEndpoint || `/orders/${orderId}/invoice`;
+    api.get(targetUrl)
       .then((res) => {
         if (!active) return;
         setPayload(res.data);
@@ -59,7 +60,7 @@ const InvoiceModalBody = ({ orderId, initialPayload = null, onClose }) => {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [orderId, initialPayload]);
+  }, [orderId, initialPayload, invoiceEndpoint]);
 
   const handleCopyThermal = async () => {
     if (!payload?.thermalReceipt) return;
@@ -352,15 +353,17 @@ const InvoiceModalBody = ({ orderId, initialPayload = null, onClose }) => {
                 <ExternalLink size={14} /> Open in WhatsApp
               </a>
             ) : <span />}
-            <button
-              type="button"
-              onClick={handleSendWhatsApp}
-              disabled={sending}
-              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-700 text-white flex items-center gap-2 transition disabled:opacity-50"
-            >
-              {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-              {sending ? 'Sending...' : 'Send via WhatsApp API'}
-            </button>
+            {!hideWhatsAppApi && (
+              <button
+                type="button"
+                onClick={handleSendWhatsApp}
+                disabled={sending}
+                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-green-600 hover:bg-green-700 text-white flex items-center gap-2 transition disabled:opacity-50"
+              >
+                {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                {sending ? 'Sending...' : 'Send via WhatsApp API'}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -368,9 +371,17 @@ const InvoiceModalBody = ({ orderId, initialPayload = null, onClose }) => {
   );
 };
 
-const InvoiceModal = ({ orderId, initialPayload = null, onClose }) => {
+const InvoiceModal = ({ orderId, initialPayload = null, invoiceEndpoint = null, hideWhatsAppApi = false, onClose }) => {
   if (!orderId && !initialPayload) return null;
-  return <InvoiceModalBody orderId={orderId} initialPayload={initialPayload} onClose={onClose} />;
+  return (
+    <InvoiceModalBody
+      orderId={orderId}
+      initialPayload={initialPayload}
+      invoiceEndpoint={invoiceEndpoint}
+      hideWhatsAppApi={hideWhatsAppApi}
+      onClose={onClose}
+    />
+  );
 };
 
 export default InvoiceModal;

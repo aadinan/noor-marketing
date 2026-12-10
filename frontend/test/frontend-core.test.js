@@ -32,6 +32,11 @@ import {
   estimatePosTotals,
   isEwayBillEligible,
 } from '../src/utils/gstPosHelper.js';
+import {
+  getClaimStatusBadge,
+  getLoyaltyTypeBadge,
+  calculateLoyaltyPreviewPoints,
+} from '../src/utils/portalLoyaltyHelper.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -221,5 +226,27 @@ describe('Frontend Core: API Client & Route Guard Invariants', () => {
     assert.match(invoiceModalSrc, /UpiQrCard/);
     assert.match(invoiceModalSrc, /INTER_STATE/);
     assert.doesNotMatch(invoiceModalSrc, /dangerouslySetInnerHTML/);
+  });
+
+  it('D4 portalLoyaltyHelper calculates preview points and badges accurately', () => {
+    assert.equal(getClaimStatusBadge('SETTLED').label, 'Settled');
+    assert.equal(getClaimStatusBadge('SUBMITTED').label, 'Submitted');
+    assert.equal(getLoyaltyTypeBadge('REDEEM').label, 'Redeemed');
+    assert.equal(calculateLoyaltyPreviewPoints({ orderAmount: 12450 }), 124);
+    assert.equal(calculateLoyaltyPreviewPoints({ orderAmount: 50 }), 0);
+  });
+
+  it('D4 RetailerPortal, ClaimSettlementConsole, and LoyaltyManager enforce Title Case RBAC and zero browser dialogs', () => {
+    const appSrc = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+    assert.match(appSrc, /path="\/portal"/);
+    assert.match(appSrc, /allowedRoles=\{\['Retailer'\]\}/);
+    assert.match(appSrc, /path="\/claims"/);
+    assert.match(appSrc, /path="\/loyalty"/);
+
+    for (const page of ['RetailerPortal.jsx', 'ClaimSettlementConsole.jsx', 'LoyaltyManager.jsx']) {
+      const src = fs.readFileSync(path.join(__dirname, `../src/pages/${page}`), 'utf8');
+      assert.doesNotMatch(src, /window\.(alert|confirm|prompt)\(/);
+      assert.match(src, /ConfirmDialog/);
+    }
   });
 });

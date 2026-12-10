@@ -18,6 +18,8 @@ import {
   RefreshCw,
   Gift,
   Tags,
+  FileCheck2,
+  Award,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -45,8 +47,9 @@ const AdminDashboard = () => {
   const [pendingDeleteUserId, setPendingDeleteUserId] = useState(null);
 
   const [formData, setFormData] = useState({
-    username: '', password: '', role: 'Salesman', email: '', phone: ''
+    username: '', password: '', role: 'Salesman', retailerId: '', email: '', phone: ''
   });
+  const [retailerOptions, setRetailerOptions] = useState([]);
 
   const fetchUsers = async () => {
     try {
@@ -140,10 +143,16 @@ const AdminDashboard = () => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await api.post('/users', formData);
+      const payload = {
+        username: formData.username,
+        password: formData.password,
+        role: formData.role,
+        ...(formData.role === 'Retailer' && formData.retailerId ? { retailerId: formData.retailerId } : {}),
+      };
+      await api.post('/users', payload);
       toast.success("User created successfully");
       setShowForm(false);
-      setFormData({ username: '', password: '', role: 'Salesman', email: '', phone: '' });
+      setFormData({ username: '', password: '', role: 'Salesman', retailerId: '', email: '', phone: '' });
       fetchUsers();
     } catch (err) {
       toast.error(err.response?.data?.message || "Creation failed");
@@ -233,6 +242,12 @@ const AdminDashboard = () => {
               </button>
               <button onClick={() => navigate('/schemes')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
                 <Gift size={18} className="text-pink-400" /> Trade Schemes
+              </button>
+              <button onClick={() => navigate('/claims')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
+                <FileCheck2 size={18} className="text-amber-400" /> Scheme Claims
+              </button>
+              <button onClick={() => navigate('/loyalty')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
+                <Award size={18} className="text-purple-400" /> Loyalty Program
               </button>
               <button onClick={() => navigate('/beats')} className="flex items-center gap-3 w-full p-2.5 rounded-xl hover:bg-slate-800 text-slate-400 text-sm transition">
                 <MapPin size={18} className="text-emerald-400" /> Field Beats
@@ -571,14 +586,45 @@ const AdminDashboard = () => {
                 <div>
                   <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Role</label>
                   <select className="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-white outline-none focus:border-indigo-500 transition"
-                    value={formData.role} onChange={e => setFormData({ ...formData, role: e.target.value })} >
+                    value={formData.role} onChange={async (e) => {
+                      const nextRole = e.target.value;
+                      setFormData({ ...formData, role: nextRole, retailerId: nextRole === 'Retailer' ? formData.retailerId : '' });
+                      if (nextRole === 'Retailer' && retailerOptions.length === 0) {
+                        try {
+                          const rRes = await api.get('/retailers?limit=200');
+                          const rList = Array.isArray(rRes.data) ? rRes.data : (rRes.data?.data || []);
+                          setRetailerOptions(rList.filter((r) => String(r.tagName || '').toUpperCase() !== 'WALK-IN'));
+                        } catch {
+                          toast.error('Failed to load retailers for portal linking');
+                        }
+                      }
+                    }} >
                     <option value="Salesman">Salesman</option>
                     <option value="Warehouse">Warehouse</option>
                     <option value="Manager">Manager</option>
                     <option value="Boss">Boss</option>
                     <option value="Admin">Admin</option>
+                    <option value="Retailer">Retailer (B2B Portal)</option>
                   </select>
                 </div>
+                {formData.role === 'Retailer' && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Link B2B Retailer Account</label>
+                    <select
+                      required
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-white outline-none focus:border-indigo-500 transition"
+                      value={formData.retailerId}
+                      onChange={(e) => setFormData({ ...formData, retailerId: e.target.value })}
+                    >
+                      <option value="">-- Choose Shop Account --</option>
+                      {retailerOptions.map((r) => (
+                        <option key={r._id} value={r._id}>
+                          {r.shopName} ({r.phoneNumber})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-400 uppercase mb-2">Email</label>

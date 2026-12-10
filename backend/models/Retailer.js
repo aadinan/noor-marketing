@@ -37,6 +37,7 @@ const RetailerSchema = new mongoose.Schema({
   outstandingBalance: { type: Number, default: 0 },
   creditLimit: { type: Number, default: 10000 },
   creditTermsDays: { type: Number, default: 30 },
+  loyaltyPoints: { type: Number, default: 0, min: 0 },
 
   // --- STATUS ---
   isActive: { type: Boolean, default: true },
